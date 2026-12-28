@@ -34,6 +34,7 @@ class Settings:
     operation_timeout_s: float = 20.0
     read_only: bool = False
     persistent_snapshots: bool = False
+    device_library: Path | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -62,6 +63,7 @@ class Settings:
             operation_timeout_s=timeout,
             read_only=_truthy("PROTEUS_MCP_READ_ONLY"),
             persistent_snapshots=_truthy("PROTEUS_MCP_PERSISTENT_SNAPSHOTS"),
+            device_library=_env_path("PROTEUS_MCP_DEVICE_LIBRARY"),
         )
 
     def is_allowed(self, path: Path) -> bool:

@@ -2,7 +2,18 @@
 
 [返回项目首页](../README.md) · [安装指南](../RELEASE.md) · [兼容性](compatibility.md)
 
-Python 1.0.0 默认提供 35 个 MCP 工具。桌面操作请使用工程副本。
+Python 1.1.0 默认提供 35 个 MCP 工具。配置本地元件库后可用 37 个。桌面操作请使用工程副本。
+
+## 1.1.0 的可选查询
+
+[配置本地库](../RELEASE.md)后增加以下两个工具。默认 35 个工具的名称和输入定义保持不变。对应的[接口定义文件](device-queries-1.1.json)随发行 ZIP 提供。
+
+| 工具 | 输入 | 判读结果 |
+|---|---|---|
+| `proteus_search_devices` | `model` 必填。可按 `library`、`package` 过滤，用 `offset`、`limit` 翻页 | 先看 `partial`，再看 `state` 和 `total`。重名时按库和封装核对 `candidate_id` |
+| `proteus_device_info` | 同一 `model` 加 `candidate_id` 或 `project_path`，两者互斥。工程模式可附 `sdf_path` | 核对 `capabilities` 与 `limitations`。工程模式还返回 `match`，候选模式提供 `symbol_pins` |
+
+两个工具均不写入工程、缓存或任务记录，不启动 Proteus。读取成功不授予放置权限。
 
 ## 功能概览
 

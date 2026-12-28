@@ -6,6 +6,8 @@
 
 | 文件 | SHA-256 | 下载 |
 |---|---|---|
+| [proteus89_mcp-1.1.0-py3-none-any.whl](../dist/proteus89_mcp-1.1.0-py3-none-any.whl) | `7c8d7d9091ea3b9fe1e8578e606a04a1ac1d820608624c5458ac6ffeb0b263d1` | [校验文件](../dist/proteus89_mcp-1.1.0-py3-none-any.whl.sha256) |
+| [proteus89-mcp-1.1.0.zip](../dist/proteus89-mcp-1.1.0.zip) | `183591a767909ea69c037fdf3704e6d6bf3f8fc8f4275fcfcc15690f366bd04c` | [校验文件](../dist/proteus89-mcp-1.1.0.zip.sha256) |
 | [proteus89_mcp-1.0.0-py3-none-any.whl](../dist/proteus89_mcp-1.0.0-py3-none-any.whl) | `5fe02972813a0c280fecb50232ce8ed2844d270dd3cdbcdd2221fdfc0823a139` | [校验文件](../dist/proteus89_mcp-1.0.0-py3-none-any.whl.sha256) |
 | [proteus89-mcp-1.0.0.zip](../dist/proteus89-mcp-1.0.0.zip) | `4948fb4bf8688b912ac2f0d04213f194dc296060c29bc3e40f3e2404144d5902` | [校验文件](../dist/proteus89-mcp-1.0.0.zip.sha256) |
 

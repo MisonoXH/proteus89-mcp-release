@@ -539,7 +539,8 @@ class Controller:
             self._snapshots.clear()
             return self._target_summary()
 
-    def open_project(self, project: str, timeout_s: float | None = None) -> dict[str, Any]:
+    def open_project(self, project: str, timeout_s: float | None = None, *,
+                     child_temp: Path | None = None) -> dict[str, Any]:
         with self._lock:
             try:
                 path = self.settings.resolve(project, must_exist=True)
@@ -581,11 +582,15 @@ class Controller:
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    env=None if child_temp is None else {
+                        **os.environ, "TEMP": str(child_temp), "TMP": str(child_temp),
+                    },
                 )
             except OSError as exc:
                 raise ControllerError(f"Could not start {install.executable}: {exc}") from exc
             deadline = time.monotonic() + timeout
             main_window: winapi.WindowInfo | None = None
+            symbol_error = False
             while time.monotonic() < deadline:
                 returncode = process.poll()
                 try:
@@ -602,6 +607,16 @@ class Controller:
                         break
                 if returncode is not None:
                     break
+                if child_temp is not None:
+                    # A window can disappear between enumeration and inspection.
+                    with contextlib.suppress(Exception):
+                        symbol_error = any(
+                            dialog.visible and dialog.cls == "#32770"
+                            and "$MKRORIGIN" in _dialog_text(dialog.hwnd)
+                            for dialog in winapi.list_dialogs(process.pid)
+                        )
+                    if symbol_error:
+                        break
                 time.sleep(0.12)
             if main_window is None:
                 details: list[dict[str, Any]] = []
@@ -615,6 +630,8 @@ class Controller:
                         process.wait(timeout=3)
                     except subprocess.TimeoutExpired:
                         pass
+                if symbol_error:
+                    raise ControllerError("Proteus startup failed to resolve $MKRORIGIN. No input dispatched.")
                 raise ControllerError(
                     f"Proteus did not show a main window within {timeout:.0f}s "
                     f"(child return code: {process.poll()}).",

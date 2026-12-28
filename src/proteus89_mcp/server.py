@@ -115,7 +115,12 @@ def create_server(settings: Settings | None = None, controller: Controller | Non
     settings = settings or Settings.from_env()
     controller = controller or Controller(settings)
     coordinator = Coordinator(controller)
-    mcp = MCPServer(
+    server_type = MCPServer
+    if settings.device_library is not None:
+        from .device_tools import DeviceQueryServer, register
+
+        server_type = DeviceQueryServer
+    mcp = server_type(
         "proteus89",
         title="Proteus 8.9 SP2 MCP",
         description="Unofficial Windows automation, SDF netlist and simulation control for Proteus 8.9 SP2.",
@@ -132,7 +137,7 @@ def create_server(settings: Settings | None = None, controller: Controller | Non
         except Exception:
             return None
 
-    def _error(exc: BaseException) -> dict[str, Any]:
+    def _error(exc: BaseException, *, query: bool = False) -> dict[str, Any]:
         if isinstance(exc, WriterBusy):
             return dict(ok=False, error=str(exc), error_type="WriterBusy",
                         hint="Finish the active task or close/detach the owning session. Read-only replay remains available.")
@@ -150,6 +155,8 @@ def create_server(settings: Settings | None = None, controller: Controller | Non
             }
         if isinstance(exc, (ValueError, ConfigurationError, SdfFormatError, ProjectFormatError)):
             return {"ok": False, "error": str(exc), "error_type": type(exc).__name__}
+        if query:
+            return {"ok": False, "error": "Unable to read device data", "error_type": type(exc).__name__}
         log_path = _log_failure(exc)
         return {
             "ok": False,
@@ -178,10 +185,13 @@ def create_server(settings: Settings | None = None, controller: Controller | Non
                 except BaseException as exc:  # KeyboardInterrupt/SystemExit are re-raised below
                     if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                         raise
-                    return _error(exc)
+                    return _error(exc, query=name in {"proteus_search_devices", "proteus_device_info"})
             return wrapped
 
         return decorate
+
+    if settings.device_library is not None:
+        register(tool, settings)
 
     @tool(
         "proteus_doctor",

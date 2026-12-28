@@ -2,18 +2,19 @@
 
 在 Windows 上通过本地 stdio MCP 服务检查原理图、核对网表、运行仿真和读取波形。需要已授权的 Proteus 8 Professional 8.9 SP2。
 
-**Python 1.0.0** 默认提供 35 个工具。可在工作区内检查工程副本、验证网络连接，或按限定步长观察仿真时间。
+**Python 1.1.0** 默认提供 35 个工具。配置本地元件库后，1.1.0 额外提供 `proteus_search_devices` 和 `proteus_device_info`，共 37 个工具。可先查型号和封装，再核对候选引脚及工程内嵌定义。[查询示例](RELEASE.md#查询接口) · [接口定义](docs/device-queries-1.1.json)
 
 ## 安装
 
 | 版本 | 首次安装 | 已有 Python 环境 | 使用说明 |
 |---|---|---|---|
-| [v1.0.0](https://github.com/MisonoXH/proteus89-mcp-release/releases/tag/v1.0.0) | [ZIP](dist/proteus89-mcp-1.0.0.zip) · [摘要](dist/proteus89-mcp-1.0.0.zip.sha256) | [wheel](dist/proteus89_mcp-1.0.0-py3-none-any.whl) · [摘要](dist/proteus89_mcp-1.0.0-py3-none-any.whl.sha256) | [安装指南](RELEASE.md) |
+| [v1.1.0](https://github.com/MisonoXH/proteus89-mcp-release/releases/tag/v1.1.0) | [ZIP](dist/proteus89-mcp-1.1.0.zip) · [摘要](dist/proteus89-mcp-1.1.0.zip.sha256) | [wheel](dist/proteus89_mcp-1.1.0-py3-none-any.whl) · [摘要](dist/proteus89_mcp-1.1.0-py3-none-any.whl.sha256) | [安装指南](RELEASE.md) |
+| [v1.0.0](https://github.com/MisonoXH/proteus89-mcp-release/releases/tag/v1.0.0) | [ZIP](dist/proteus89-mcp-1.0.0.zip) · [摘要](dist/proteus89-mcp-1.0.0.zip.sha256) | [wheel](dist/proteus89_mcp-1.0.0-py3-none-any.whl) · [摘要](dist/proteus89_mcp-1.0.0-py3-none-any.whl.sha256) | [安装指南](docs/install-1.0.0.md) |
 
 下载同一版本的安装包和摘要文件。可从版本页下载附件，或在仓库文件页面选择 **Download raw file**。GitHub 自动生成的 Source code 压缩包用于查看源码。
 
 1. 按[安装指南](RELEASE.md)校验文件，在独立 Python 3.12 环境安装并运行 `pip check`。
-2. 建立专用工作区，复制测试工程和依赖。修改[配置示例](examples/mcp-config.1.0.0.json)中的路径，先保留 `PROTEUS_MCP_READ_ONLY=1`。
+2. 建立专用工作区，复制测试工程和依赖。修改[配置示例](examples/mcp-config.1.1.0.json)中的路径，先保留 `PROTEUS_MCP_READ_ONLY=1`。
 3. 首次连接可把下面的指令交给客户端，确认工具可用且工作区指向正确的副本。
 
 > 调用 proteus_doctor 和 proteus_status，检查版本、允许目录和桌面状态。然后用 proteus_project_info 查看工作区中 Circuit.pdsprj 的工程信息。不要启动仿真或保存工程。
