@@ -13,7 +13,24 @@ Python 1.1.0 默认提供 35 个 MCP 工具。配置本地元件库后可用 37 
 | `proteus_search_devices` | `model` 必填。可按 `library`、`package` 过滤，用 `offset`、`limit` 翻页 | 先看 `partial`，再看 `state` 和 `total`。重名时按库和封装核对 `candidate_id` |
 | `proteus_device_info` | 同一 `model` 加 `candidate_id` 或 `project_path`，两者互斥。工程模式可附 `sdf_path` | 核对 `capabilities` 与 `limitations`。工程模式还返回 `match`，候选模式提供 `symbol_pins` |
 
-两个工具均不写入工程、缓存或任务记录，不启动 Proteus。读取成功不授予放置权限。
+两个工具成功时都返回 `write_enabled=false`，不写入工程、缓存或任务记录，也不启动 Proteus。`candidate_id` 用于核对候选详情，不能作为放置指令。关闭只读模式也不会增加自动标定或放置工具。
+
+## 固定布局生成与布针
+
+`proteus_generate_circuit` 根据 `plan.kind` 选择预先验证的布局，可调整该布局允许的参数。它不接受任意型号、元件坐标列表或自由连接关系。
+
+| `plan.kind` | 对应布局 |
+|---|---|
+| `rc`、`divider` | RC 电路、分压器 |
+| `NOT`、`NAND_2`、`NAND_3` | 反相器、二输入和三输入与非门 |
+| `counter` | 74LS390 计数器 |
+| `at89c51`、`at89c52` | 对应单片机固定布局，需匹配的固件 |
+
+`proteus_place_probes` 按别名和已有引脚的映射添加 1 至 8 个电压或数字探针。该工具不放置新的电路元件。
+
+两项操作在预览时就会检查[本机标定资料](compatibility.md#工程与标定)。先保持 `confirm=false` 预览，核对结果后，在允许写入的服务中将 `project_sha256` 填入 `expected_sha256`，并设置 `confirm=true` 生成新副本。预览通过后仍需用原生网表或仿真结果复核。
+
+[BC547 实验与路线图](roadmap.md)记录了特定副本上的单元件放置验证。公开工具清单暂不包含该实验。
 
 ## 功能概览
 
@@ -32,7 +49,7 @@ Python 1.1.0 默认提供 35 个 MCP 工具。配置本地元件库后可用 37 
 | 仿真 | `proteus_simulation` | 启停、暂停、继续，按状态栏及调试菜单判定状态，回读界面仿真时间 |
 | 受限单步 | [`proteus_step`](step.md) | 固定工程副本，100 µs 或 1 ms，1 至 3 步，逐步复读，完成后自动恢复设置和关闭 |
 | 固件校验与替换 | `proteus_validate_hex`, `proteus_replace_firmware` | 校验 AT89C51/52 的 Intel HEX，在受支持的单页工程副本中替换固件 |
-| 新建电路与布针 | `proteus_generate_circuit`, `proteus_place_probes` | 支持已标定 RC、分压器、NOT、NAND、74LS390、AT89C51/52 和按路径布针。先预览，再按摘要确认新副本 |
+| [固定布局生成与布针](#固定布局生成与布针) | `proteus_generate_circuit`、`proteus_place_probes` | 依赖本机标定资料，先预览，再按摘要确认新副本 |
 | 追加图表表达式 | `proteus_append_graph_expressions` | 仅对标定 Rescap 第 3 张 TIME 图追加反向压差或功率曲线，预览确认后写新副本 |
 | 图表和参数 | `proteus_list_graphs`, `proteus_read_graph_cache` | 查看时域、频域图及层次实例值，按通道分页读取文件缓存 |
 | 原生采集 | `proteus_capture_waveform`, `proteus_read_waveform` | 预览后用摘要确认，独立副本复算两次，校验原始文件与网表后分页读回 |
@@ -44,7 +61,8 @@ Python 1.1.0 默认提供 35 个 MCP 工具。配置本地元件库后可用 37 
 | 变量 | 默认 | 作用 |
 |---|---|---|
 | `PROTEUS_MCP_WORKSPACE` | 服务器工作目录 | 工具的基准目录；相对路径相对它解析 |
-| `PROTEUS89_CALIBRATION_ROOT` | 源码树默认使用仓库的 `workspace` | wheel 使用本机标定资料时显式指定。历史复验的档案须在 `PROTEUS_MCP_WORKSPACE` 内，建议直接将两个变量设为同一数据根 |
+| `PROTEUS_MCP_DEVICE_LIBRARY` | 未设置 | 指向允许访问的本机元件库目录，启用两个只读查询工具 |
+| `PROTEUS89_CALIBRATION_ROOT` | 源码树默认使用仓库的 `workspace` | 使用 wheel 时显式指定已有标定资料的根目录，重启服务后生效。仅添加必要的目录权限 |
 | `PROTEUS_MCP_ALLOWED_ROOTS` | 等于 workspace | 以 `;` 分隔的允许读写根目录；工作区会自动包含在内 |
 | `PROTEUS_MCP_ARTIFACTS` | `<workspace>\.proteus-mcp` | 截图、ADI、导出和错误日志目录 |
 | `PROTEUS_MCP_EXE` | 注册表/常见路径发现 | 显式指定 `...\BIN\PDS.EXE`（多版本共存时使用） |
@@ -73,7 +91,7 @@ Python 1.1.0 默认提供 35 个 MCP 工具。配置本地元件库后可用 37 
 
 - **先看 Qt 窗口**：`proteus_inspect()` 默认不再倾倒主窗口工具栏子控件，只列顶层窗口（对话框排前）和可见对话框控件。`proteus_inspect(compact=true)` 只留窗口/目标概要；需要主窗口工具栏时显式 `include_widgets=true`，需要菜单时 `include_menus=true`。`proteus_screenshot(scope="active")` 返回真正前台的 Qt 向导/`Pick Devices`；`scope="dialog"` 也会包含它们。
 - **坐标**：`screenshot` 元数据有 `window_rect`、`dwm_frame_bounds`、`dpi` 和 `coordinate_mapping`。截图坐标对应的屏幕坐标是 `window_rect.left + x, window_rect.top + y`；`window_rect` 比 DWM 可见框各多出不可见缩放边框（本机 125% 时截图 1550×996，DWM 1534×988）。不要把这套物理像素和旧版 1240×797 虚拟化截图混用。
-- **放置不是一次点击**：在 DEVICES 列表选器件后，第一次点画布通常只挂起洋红色预览；移动真实指针（`proteus_hover` 或下一次 `proteus_click` 内置 dwell）到目标网格再点一次才会提交。`Pick Devices` 关闭后也可能先吃掉一次画布点击。每一步都重新 `proteus_screenshot`，看到预览再提交，并用 `proteus_export_netlist` 的 `parts`/`nets` 变化确认真正落子。右键取消预览，`Escape` 退出模式。`dispatched=true` 永远不等于已提交。
+- **通过低层鼠标工具操作界面**。以下步骤需要逐步核对画面，不能保证任意型号都能放置。在 DEVICES 列表选器件后，第一次点画布通常只挂起洋红色预览；移动真实指针（`proteus_hover` 或下一次 `proteus_click` 内置 dwell）到目标网格再点一次才会提交。`Pick Devices` 关闭后也可能先吃掉一次画布点击。每一步都重新 `proteus_screenshot`，看到预览再提交，并用 `proteus_export_netlist` 的 `parts`/`nets` 变化确认真正落子。右键取消预览，`Escape` 退出模式。`dispatched=true` 永远不等于已提交。
 - **Qt 文本**：快速 `KEYEVENTF_UNICODE` 输入在向导的路径 QLineEdit 上可能被自动补全改写；发现这种情况请重新截图后 `proteus_type(via_clipboard=true)`（会替换剪贴板文本）。本次实机用剪贴板粘贴得到精确路径并完成向导。
 - **自动重新绑定**：`New Project` 向导完成或 `File → Open` 后，`proteus_status`/`inspect` 会按窗口标题从 Proteus MRU、前一目录、允许根目录唯一匹配中找回当前工程，`target.project_path_source` 标明来源；不需要先关闭再 `proteus_open`。无法唯一确定时仍会明确给出 `project_verified=false`。
 - **关闭语义**：`proteus_menu(315)` 等导致目标窗口销毁时返回 `dispatched=true, target_closed=true, simulation=null` 并清除 target，不再误报失败。
