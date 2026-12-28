@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "proteus89": {
+      "command": "C:\\ProteusMCP\\.venv-1.0.0\\Scripts\\python.exe",
+      "args": [
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "proteus89_mcp"
+      ],
+      "env": {
+        "PROTEUS_MCP_WORKSPACE": "C:\\ProteusMCP\\projects",
+        "PROTEUS_MCP_READ_ONLY": "1"
+      }
+    }
+  }
+}

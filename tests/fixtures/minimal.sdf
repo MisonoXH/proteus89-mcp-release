@@ -1,0 +1,29 @@
+ISIS SCHEMATIC DESCRIPTION FORMAT 8.0
+=====================================
+Design:   Tiny RC
+Doc. no.: <NONE>
+Revision: <NONE>
+Author:   Test Author
+Created:  2026/1/1
+Modified: 2026/1/1
+
+*PROPERTIES,0    
+
+*MODELDEFS,1    
+TESTITF : A=1,B=2
+
+*PARTLIST,3   
+R1,RES,1k,EID=4,PACKAGE=RES40,PINSWAP="1,2"
+C1,CAP,"1u",EID=5
+V1,VSOURCE,DC 5V,EID=F,NOTE="contains, comma"
+
+*NETLIST,2   
+NET_A,2,EID=3
+R1,PS,1
+C1,PS,1
+
+GND,3
+R1,PS,2
+C1,PS,2
+GND,PT
+
