@@ -1,0 +1,881 @@
+{
+  "tools": [
+    {
+      "name": "proteus_offline_devices",
+      "description": "List locally reproducible devices, sources, pins, defaults and layout limits. Read only configured controls or registered library files. No GUI.",
+      "inputSchema": {
+        "properties": {},
+        "title": "capabilitiesArguments",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "proteus_place_devices",
+      "description": "Preview devices in mm on a trusted blank or a previous offline job. RES and CAP allow 0, 90, 180 or 270 degrees counterclockwise. LED-RED uses 270 only. AT89C51 DIL40 uses 0 only. Hidden VCC and GND join their rails automatically. NOT uses 0 only, D input on the left and Q output on the right, with no package numbers. Omit both coordinates for automatic layout. Connect pairs, 3-7 free pins, tap a wire of the source job or add VCC/GND. Same rails merge. Review unconnected_inputs (unwired visible inputs only, independent of ERC), plan, conflicts, nets and missing calibrations. Repeat with confirm=true and expected_plan_sha256 for a new copy. No GUI.",
+      "inputSchema": {
+        "$defs": {
+          "Branch": {
+            "additionalProperties": false,
+            "description": "One explicit three-pin net. Each pin gets its own route to the junction.",
+            "properties": {
+              "pins": {
+                "items": {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "title": "Pins",
+                "type": "array"
+              },
+              "junction": {
+                "$ref": "#/$defs/Point"
+              }
+            },
+            "required": [
+              "pins",
+              "junction"
+            ],
+            "title": "Branch",
+            "type": "object"
+          },
+          "Connection": {
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Source",
+                "type": "string"
+              },
+              "target": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Target",
+                "type": "string"
+              },
+              "via": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/Point"
+                    },
+                    "maxItems": 2,
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Via"
+              }
+            },
+            "required": [
+              "source",
+              "target"
+            ],
+            "title": "Connection",
+            "type": "object"
+          },
+          "MultiPoint": {
+            "additionalProperties": false,
+            "description": "Pins 0 and 1 span a chain. Each following pin takes one junction in order.",
+            "properties": {
+              "pins": {
+                "items": {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 7,
+                "minItems": 3,
+                "title": "Pins",
+                "type": "array"
+              },
+              "junctions": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/Point"
+                    },
+                    "maxItems": 5,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Junctions"
+              }
+            },
+            "required": [
+              "pins"
+            ],
+            "title": "MultiPoint",
+            "type": "object"
+          },
+          "Part": {
+            "additionalProperties": false,
+            "properties": {
+              "x_mm": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "X Mm"
+              },
+              "y_mm": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Y Mm"
+              },
+              "reference": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Reference",
+                "type": "string"
+              },
+              "model": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Model",
+                "type": "string"
+              },
+              "package": {
+                "anyOf": [
+                  {
+                    "maxLength": 32,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Package"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "maxLength": 32,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Value"
+              },
+              "sheet": {
+                "default": 0,
+                "title": "Sheet",
+                "type": "integer"
+              },
+              "angle": {
+                "description": "Absolute counterclockwise degrees about the anchor. See supported_angles_deg.",
+                "enum": [
+                  0,
+                  90,
+                  180,
+                  270
+                ],
+                "title": "Angle",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "reference",
+              "model"
+            ],
+            "title": "Part",
+            "type": "object"
+          },
+          "Point": {
+            "additionalProperties": false,
+            "properties": {
+              "x_mm": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "title": "X Mm"
+              },
+              "y_mm": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "title": "Y Mm"
+              }
+            },
+            "required": [
+              "x_mm",
+              "y_mm"
+            ],
+            "title": "Point",
+            "type": "object"
+          },
+          "Rail": {
+            "additionalProperties": false,
+            "description": "Connect one pin to an explicit unlabelled power or ground symbol.",
+            "properties": {
+              "pin": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Pin",
+                "type": "string"
+              },
+              "rail": {
+                "enum": [
+                  "VCC",
+                  "GND"
+                ],
+                "title": "Rail",
+                "type": "string"
+              },
+              "position": {
+                "$ref": "#/$defs/Point"
+              }
+            },
+            "required": [
+              "pin",
+              "rail",
+              "position"
+            ],
+            "title": "Rail",
+            "type": "object"
+          },
+          "Tap": {
+            "additionalProperties": false,
+            "description": "Add a free pin to the interior of an existing source-job wire.",
+            "properties": {
+              "wire_id": {
+                "pattern": "^w0:draft(?:0|[1-9][0-9]?)$",
+                "title": "Wire Id",
+                "type": "string"
+              },
+              "pin": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Pin",
+                "type": "string"
+              },
+              "junction": {
+                "$ref": "#/$defs/Point"
+              },
+              "via": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/Point"
+                    },
+                    "maxItems": 2,
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Via"
+              }
+            },
+            "required": [
+              "wire_id",
+              "pin",
+              "junction"
+            ],
+            "title": "Tap",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/$defs/Part"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Devices",
+            "type": "array"
+          },
+          "source_job_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Job Id"
+          },
+          "connections": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Connection"
+                    },
+                    {
+                      "$ref": "#/$defs/Branch"
+                    },
+                    {
+                      "$ref": "#/$defs/MultiPoint"
+                    },
+                    {
+                      "$ref": "#/$defs/Rail"
+                    },
+                    {
+                      "$ref": "#/$defs/Tap"
+                    }
+                  ]
+                },
+                "maxItems": 12,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Connections"
+          },
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "expected_plan_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Plan Sha256"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "title": "placeArguments",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "proteus_connect_pins",
+      "description": "Preview offline wires on an existing offline drawing job. Address visible pins by exact name or unique package number (U1.P2.0/A8 or U1.21). Chain NOT gates with U1.Q to U2.D. Hidden supplies have no wire contacts. Omit via for routing or give up to two bends in mm ([] for straight only). For a branch give three free pins on different devices and a junction {x_mm, y_mm}. For 3-7 pins provide pins in trunk-ends-first order. Optional junctions give one point per extra pin. For a tap specify a source wire_id from proteus_task_status, a free pin and junction strictly inside a segment. All taps use the original job. Inspect wire_splits, unconnected_inputs and nets. For power give pin, rail (VCC/GND) and symbol position. Same rails merge across the sheet. Repeat with confirm=true and expected_plan_sha256 to create a new copy. No GUI.",
+      "inputSchema": {
+        "$defs": {
+          "Branch": {
+            "additionalProperties": false,
+            "description": "One explicit three-pin net. Each pin gets its own route to the junction.",
+            "properties": {
+              "pins": {
+                "items": {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "title": "Pins",
+                "type": "array"
+              },
+              "junction": {
+                "$ref": "#/$defs/Point"
+              }
+            },
+            "required": [
+              "pins",
+              "junction"
+            ],
+            "title": "Branch",
+            "type": "object"
+          },
+          "Connection": {
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Source",
+                "type": "string"
+              },
+              "target": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Target",
+                "type": "string"
+              },
+              "via": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/Point"
+                    },
+                    "maxItems": 2,
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Via"
+              }
+            },
+            "required": [
+              "source",
+              "target"
+            ],
+            "title": "Connection",
+            "type": "object"
+          },
+          "MultiPoint": {
+            "additionalProperties": false,
+            "description": "Pins 0 and 1 span a chain. Each following pin takes one junction in order.",
+            "properties": {
+              "pins": {
+                "items": {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 7,
+                "minItems": 3,
+                "title": "Pins",
+                "type": "array"
+              },
+              "junctions": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/Point"
+                    },
+                    "maxItems": 5,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Junctions"
+              }
+            },
+            "required": [
+              "pins"
+            ],
+            "title": "MultiPoint",
+            "type": "object"
+          },
+          "Point": {
+            "additionalProperties": false,
+            "properties": {
+              "x_mm": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "title": "X Mm"
+              },
+              "y_mm": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "title": "Y Mm"
+              }
+            },
+            "required": [
+              "x_mm",
+              "y_mm"
+            ],
+            "title": "Point",
+            "type": "object"
+          },
+          "Rail": {
+            "additionalProperties": false,
+            "description": "Connect one pin to an explicit unlabelled power or ground symbol.",
+            "properties": {
+              "pin": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Pin",
+                "type": "string"
+              },
+              "rail": {
+                "enum": [
+                  "VCC",
+                  "GND"
+                ],
+                "title": "Rail",
+                "type": "string"
+              },
+              "position": {
+                "$ref": "#/$defs/Point"
+              }
+            },
+            "required": [
+              "pin",
+              "rail",
+              "position"
+            ],
+            "title": "Rail",
+            "type": "object"
+          },
+          "Tap": {
+            "additionalProperties": false,
+            "description": "Add a free pin to the interior of an existing source-job wire.",
+            "properties": {
+              "wire_id": {
+                "pattern": "^w0:draft(?:0|[1-9][0-9]?)$",
+                "title": "Wire Id",
+                "type": "string"
+              },
+              "pin": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Pin",
+                "type": "string"
+              },
+              "junction": {
+                "$ref": "#/$defs/Point"
+              },
+              "via": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/Point"
+                    },
+                    "maxItems": 2,
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Via"
+              }
+            },
+            "required": [
+              "wire_id",
+              "pin",
+              "junction"
+            ],
+            "title": "Tap",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "source_job_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Source Job Id",
+            "type": "string"
+          },
+          "connections": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Connection"
+                },
+                {
+                  "$ref": "#/$defs/Branch"
+                },
+                {
+                  "$ref": "#/$defs/MultiPoint"
+                },
+                {
+                  "$ref": "#/$defs/Rail"
+                },
+                {
+                  "$ref": "#/$defs/Tap"
+                }
+              ]
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Connections",
+            "type": "array"
+          },
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "expected_plan_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Plan Sha256"
+          }
+        },
+        "required": [
+          "source_job_id",
+          "connections"
+        ],
+        "title": "connectArguments",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "proteus_edit_devices",
+      "description": "Preview edits to a previous offline job. Use reference plus value, position {x_mm, y_mm} or absolute angle (0, 90, 180, 270 counterclockwise about the anchor). Moving or rotating a connected device requires reroute_attached=true. Inspect component_changes, route_changes and unconnected_inputs, then confirm the digest for a new copy. Connections stay electrically identical.",
+      "inputSchema": {
+        "$defs": {
+          "ComponentEdit": {
+            "additionalProperties": false,
+            "properties": {
+              "reference": {
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "Reference",
+                "type": "string"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "maxLength": 32,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Value"
+              },
+              "position": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Point"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "angle": {
+                "anyOf": [
+                  {
+                    "description": "Absolute counterclockwise degrees about the anchor. See supported_angles_deg.",
+                    "enum": [
+                      0,
+                      90,
+                      180,
+                      270
+                    ],
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Angle"
+              }
+            },
+            "required": [
+              "reference"
+            ],
+            "title": "ComponentEdit",
+            "type": "object"
+          },
+          "Point": {
+            "additionalProperties": false,
+            "properties": {
+              "x_mm": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "title": "X Mm"
+              },
+              "y_mm": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "title": "Y Mm"
+              }
+            },
+            "required": [
+              "x_mm",
+              "y_mm"
+            ],
+            "title": "Point",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "source_job_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Source Job Id",
+            "type": "string"
+          },
+          "edits": {
+            "items": {
+              "$ref": "#/$defs/ComponentEdit"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Edits",
+            "type": "array"
+          },
+          "reroute_attached": {
+            "default": false,
+            "title": "Reroute Attached",
+            "type": "boolean"
+          },
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "expected_plan_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Plan Sha256"
+          }
+        },
+        "required": [
+          "source_job_id",
+          "edits"
+        ],
+        "title": "editArguments",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "proteus_task_status",
+      "description": "Check job evidence and record_check separately. If record_check failed, do not open the old project. Preview a new copy from its verified plan. Current jobs include the logical wires with wire_id, source, target, points_mm, pins and rail.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "statusArguments",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

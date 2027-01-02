@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "proteus89-offline": {
+      "command": "C:\\ProteusMCP\\.venv-offline\\Scripts\\python.exe",
+      "args": [
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "proteus89_mcp.offline_server",
+        "--workspace",
+        "C:\\ProteusMCP\\projects",
+        "--blank-project",
+        "C:\\ProteusMCP\\inputs\\empty.pdsprj",
+        "--library-dir",
+        "C:\\Program Files (x86)\\Labcenter Electronics\\Proteus 8 Professional\\DATA\\LIBRARY"
+      ],
+      "env": {
+        "PROTEUS_MCP_READ_ONLY": "1"
+      }
+    }
+  }
+}

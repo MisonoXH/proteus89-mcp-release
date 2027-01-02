@@ -1,11 +1,13 @@
-"""One BC547 on a new copy of the verified Q1 sheet. Never replay a dispatched click."""
+"""One additional matching part on a copy of a verified single-component sheet."""
 
 from __future__ import annotations
 
 import json
 import re
 from decimal import Decimal, InvalidOperation
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import win32api
 from PIL import Image, ImageChops
@@ -17,7 +19,8 @@ from .controller import Controller
 from .device_index import _digest, _encode
 from .drawing.base import GRID
 from .evidence import snapshot
-from .picker import canvas_state, palette_selected, require
+from .passive_calibration import PROFILES
+from .picker import canvas_state, moving_preview, palette_selected, require
 from .project import sha256_file
 from .tasks import Journal
 from .writer import writer
@@ -49,15 +52,19 @@ def _target(ref, x_mm, y_mm, sheet, angle, existing):
         type(sheet) is int and sheet == 0 and type(angle) is int and angle == 0,
         "only sheet 0 and default orientation are verified",
     )
+    prefix = existing["reference"][0]
     require(
-        isinstance(ref, str) and re.fullmatch("Q[1-9]", ref), "expected Q1 through Q9"
+        prefix in ("Q", "R", "C")
+        and isinstance(ref, str)
+        and re.fullmatch(prefix + "[1-9]", ref),
+        f"expected {prefix}1 through {prefix}9",
     )
     require(ref != existing["reference"], "reference already present")
     x, y = _coordinate(x_mm), _coordinate(y_mm)
     # Reserve a ten-grid perimeter for the preview, body and labels.
     require(abs(x) <= 40 * GRID and abs(y) <= 25 * GRID, "outside usable sheet")
     dx, dy = x - existing["anchor"]["x"], y - existing["anchor"]["y"]
-    require(max(abs(dx), abs(dy)) >= 16 * GRID, "overlaps reserved Q1 area")
+    require(max(abs(dx), abs(dy)) >= 16 * GRID, "overlaps reserved component area")
     return {"reference": ref, "x_10nm": x, "y_10nm": y, "sheet": sheet, "angle": angle}
 
 
@@ -85,69 +92,113 @@ def _plan(cfg, roots, source, model, ref, x_mm, y_mm, sheet, angle):
     ), identity
 
 
-def _same_control(original, calibrated):
+def _same_control(original, calibrated, *, sdf_sha256=None):
     """Compare a fresh Q1 save to the pinned control, including every ZIP member."""
-    import io
-    import struct
-    from zipfile import ZipFile
+    return _digest(original) == CONTROL_SHA256 and same_native_save(
+        original, calibrated, q1_sdf_sha256=sdf_sha256
+    )
 
-    if _digest(original) != CONTROL_SHA256:
-        return False
-    with ZipFile(io.BytesIO(original)) as old, ZipFile(io.BytesIO(calibrated)) as new:
+
+def native_save_times(dsn, xml):
+    """Validate the correlated DSN and XML timestamps on these 8.9 controls."""
+    import struct
+    from datetime import datetime, timedelta, timezone
+
+    require(len(dsn) >= 181, "truncated native save")
+    created, modified = struct.unpack_from("<II", dsn, 173)
+    require(
+        modified >= created
+        and xml.count(f'MODIFIED="{modified}"'.encode("ascii")) == 1
+        and xml.count(f'CREATED="{created}"'.encode("ascii")) == 1,
+        "DSN and XML timestamps disagree",
+    )
+    # This control records the save date in UTC+08, including saves just
+    # after local midnight. Never mask an arbitrary date field.
+    saved = datetime.fromtimestamp(modified, timezone(timedelta(hours=8)))
+    require(
+        dsn[139:147] == saved.strftime("%y/%m/%d").encode("ascii"),
+        "DSN save date disagrees with MODIFIED",
+    )
+    return created, modified
+
+
+def same_native_save(original, calibrated, *, q1_sdf_sha256=None):
+    """Match every member except the measured, correlated 8.9 save timestamps."""
+    with ZipFile(BytesIO(original)) as old, ZipFile(BytesIO(calibrated)) as new:
         names = old.namelist()
-        if names != new.namelist() or old.comment != new.comment:
+        if (
+            len(set(names)) != len(names)
+            or names != new.namelist()
+            or old.comment != new.comment
+        ):
             return False
         for name in names:
             if old.getinfo(name).file_size != new.getinfo(name).file_size:
                 return False
-            if name not in {"ROOT.DSN", "PROJECT.XML"} and old.read(name) != new.read(
-                name
+            if name in {"ROOT.DSN", "PROJECT.XML"} or old.read(name) == new.read(name):
+                continue
+            # Only the pinned source can use this independently observed
+            # CDB and native SDF pair. Do not mask or rewrite any CDB byte.
+            if not (
+                name == "ROOT.CDB"
+                and q1_sdf_sha256 is not None
+                and _digest(original) == CONTROL_SHA256
+                and cal._observed_q1_pair(new.read(name), q1_sdf_sha256)
             ):
                 return False
 
-        # The two 32-bit words are CREATED and MODIFIED in this exact 8.9
-        # control. Check the matching XML attribute before normalizing MODIFIED.
         def payload(archive):
             dsn = archive.read("ROOT.DSN")
             xml = archive.read("PROJECT.XML")
-            created, modified = struct.unpack_from("<II", dsn, 173)
+            _, modified = native_save_times(dsn, xml)
             marker = f'MODIFIED="{modified}"'.encode("ascii")
-            require(
-                modified >= created
-                and xml.count(marker) == 1
-                and xml.count(f'CREATED="{created}"'.encode("ascii")) == 1,
-                "Q1 DSN and XML timestamps disagree",
+            return dsn[:139] + dsn[147:177] + dsn[181:], xml.replace(
+                marker, b'MODIFIED=""'
             )
-            return dsn[:177] + dsn[181:], xml.replace(marker, b'MODIFIED=""')
 
         return payload(old) == payload(new)
 
 
 def _bound_plan(cfg, original, identity, cached, *target):
+    spec = PROFILES.get(identity.get("model"))
+    first = spec.reference if spec else "Q1"
+    capability = "native_calibration" if spec else "native_place"
     require(
-        cached["state"] == "hit" and "native_place" in cached["capabilities"],
-        "verified BC547 calibration required",
+        cached["state"] == "hit" and capability in cached["capabilities"],
+        "verified calibration required",
     )
     evidence = Path(cached["directory"])
     baseline = json.loads((evidence / "verified.json").read_bytes())
     original_hash = sha256_file(original)
     same = original_hash == baseline["project_sha256"]
     if (
-        not same
+        not spec
+        and not same
         and original_hash == CONTROL_SHA256
         and baseline["anchor"] == CONTROL["anchor"]
     ):
         calibrated = (evidence / "Circuit.pdsprj").read_bytes()
         same = _digest(calibrated) == baseline["project_sha256"] and _same_control(
-            original.read_bytes(), calibrated
+            original.read_bytes(), calibrated, sdf_sha256=baseline["sdf_sha256"]
         )
     require(
-        baseline["reference"] == "Q1"
+        baseline["reference"] == first
         and baseline["anchor"] == CONTROL["anchor"]
         and same
         and sha256_file(evidence / "native.sdf") == baseline["sdf_sha256"],
-        "only the verified Q1 sheet or an identical copy is supported",
+        f"only the verified {first} sheet or an identical copy is supported",
     )
+    if spec:
+        require(
+            baseline["plan"] == identity
+            and identity["package"] == spec.package
+            and baseline["pin_source"] == "cdb_and_sdf"
+            and baseline["angle"] == 0
+            and baseline["mirror"] == {"x": False, "y": False}
+            and [(p["name"], p["number"]) for p in baseline["pins"]]
+            == [(name, name) for name, _ in spec.pins],
+            "passive calibration does not match the source",
+        )
     return {
         **_intent(cfg, original, original_hash, identity, baseline, *target),
         "calibration": cached,
@@ -170,10 +221,10 @@ def _intent(cfg, original, original_hash, identity, baseline, *target):
         "output": "dp-<job>/Circuit.pdsprj",
         "actions": [
             "copy",
-            "select_existing_BC547",
+            "select_existing_" + identity["model"],
             "place_once",
             "save_native",
-            "verify_new_Q2",
+            "verify_new_" + baseline["reference"][0] + "2",
             "rename_new_reference_if_needed",
             "reopen",
             "compare_logical_sdf",
@@ -243,7 +294,7 @@ def _capture(con, folder, plan, stage):
     _points(im, plan["target"])
     require(
         palette_selected(im, plan["model"]) and not canvas_state(im),
-        "expected the existing BC547 selection",
+        "expected the calibrated part in the device palette",
     )
     # Reuse the verified component-mode icon. Do not open a second picker.
     with Image.open(Path(plan["calibration"]["directory"]) / "palette.png") as known:
@@ -290,7 +341,7 @@ def _capture(con, folder, plan, stage):
     return {"pid": pid, "preview": preview, "sha256": saved}
 
 
-def _run(cfg, plan, digest, identity, tool, operation):
+def _run(cfg, plan, digest, identity, tool, operation, guard=None):
     require(
         not Controller._open_proteus_processes(),
         "close existing Proteus sessions first",
@@ -312,6 +363,8 @@ def _run(cfg, plan, digest, identity, tool, operation):
 
     def stage(name):
         journal.mark(task, stage=name, plan_sha256=digest, directory=str(folder))
+        if guard is not None:
+            guard(task)
 
     try:
         require(
@@ -389,6 +442,7 @@ def _prior(cfg, plan, digest, job, tool):
         task
         and task["tool"] == tool
         and task["state"] == "succeeded"
+        and task["stage"] == ("captured" if tool == CAPTURE else "verified")
         and task["plan_sha256"] == digest
         and journal.check(task)["state"] == "current",
         "placement task is pending, failed or stale; review its evidence",
@@ -400,10 +454,12 @@ def _prior(cfg, plan, digest, job, tool):
     )
     required = ["receipt.json", "Circuit.pdsprj", "committed.png"]
     required += (
-        ["preview.png", "palette.png"]
+        ["preview.png", "palette.png", "hover.png"]
         if tool == CAPTURE
         else ["reopened.png", "native.sdf"]
     )
+    if tool == CAPTURE:
+        required.extend(p.name for p in folder.glob("arm-*.png"))
     for name in required:
         require(
             (folder / name).resolve().relative_to(cfg.workspace).as_posix()
@@ -414,6 +470,7 @@ def _prior(cfg, plan, digest, job, tool):
     require(
         receipt["job_id"] == job
         and receipt["plan"] == plan
+        and not {"job_id", "stage", "directory", "executed"} & receipt["result"].keys()
         and receipt["result"]["sha256"] == sha256_file(folder / "Circuit.pdsprj"),
         "receipt mismatch",
     )
@@ -441,6 +498,81 @@ def _history(cfg, state, plan, digest):
     return capture, result
 
 
+def replay_placement(cfg, plan, saved, result):
+    """Recheck a linked native capture and delivery offline, without publishing."""
+    from .placement_records import check_addition, prepare_output, verify_sdf
+
+    require(
+        saved and result and result["capture_job"] == saved["job_id"],
+        "missing or unlinked placement evidence",
+    )
+    raw = cfg.resolve(saved["directory"], must_exist=True)
+    final = cfg.resolve(result["directory"], must_exist=True)
+    source = cfg.resolve(plan["source"], must_exist=True).read_bytes()
+    baseline = cfg.resolve(plan["calibration"]["directory"]) / "native.sdf"
+    target = plan["target"]
+    model = plan["model"]
+
+    def frame(folder, name):
+        with Image.open(folder / (name + ".png")) as image:
+            return image.convert("RGB")
+
+    initial = frame(raw, "palette")
+    start, end = _points(initial, target)
+    arm = next(
+        name for name in ("arm-2", "arm-1", "hover") if (raw / (name + ".png")).exists()
+    )
+    armed, preview = frame(raw, arm), frame(raw, "preview")
+    first, second = canvas_state(armed), canvas_state(preview)
+    moving_preview(first, second, start, end)
+    require(
+        not canvas_state(initial)
+        and all(palette_selected(im, model) for im in (initial, armed, preview))
+        and _points(preview, target) == (start, end)
+        and _encode(saved["preview"])
+        == _encode({"start": start, "end": end, "first": first, "second": second}),
+        "placement preview changed",
+    )
+    _, reopened = _points(frame(final, "reopened"), target)
+    require(
+        all(abs(a - b) <= 2 for a, b in zip(end, reopened, strict=True))
+        and sha256_file(raw / "committed.png") == sha256_file(final / "committed.png"),
+        "sheet or committed image changed on reopen",
+    )
+    native._check_reopen(final, model, reopened)
+    capture = raw / "Circuit.pdsprj"
+    output = final / "Circuit.pdsprj"
+    captured, delivered = capture.read_bytes(), output.read_bytes()
+    require(
+        _digest(captured) == saved["sha256"]
+        and _digest(delivered) == result["sha256"]
+        and sha256_file(baseline) == plan["baseline_sdf_sha256"],
+        "changed placement files",
+    )
+    rebuilt = prepare_output(captured, capture, source, plan)
+    # Different Python versions can compress identical members differently.
+    with ZipFile(BytesIO(rebuilt)) as original, ZipFile(BytesIO(delivered)) as actual:
+        names = original.namelist()
+        require(
+            len(names) == len(set(names))
+            and names == actual.namelist()
+            and original.comment == actual.comment
+            and all(original.read(n) == actual.read(n) for n in names),
+            "reference edit changed",
+        )
+    ref = target["reference"]
+    added = check_addition(delivered, output, source, plan, ref)
+    metrics = verify_sdf(baseline, final / "native.sdf", ref, model=model)
+    require(
+        metrics == result["netlist"]
+        and added["position_mm"] == result["position_mm"]
+        and result["angle"] == added["rotation_deg"] == target["angle"] == 0
+        and result["reference"] == ref,
+        "delivery receipt mismatch",
+    )
+    return added, metrics
+
+
 def place_device(
     cfg,
     roots,
@@ -459,21 +591,25 @@ def place_device(
     auto_calibrate=False,
     allow_desktop=False,
 ):
+    require(model == "BC547" or model in PROFILES, "unsupported placement model")
     args = (cfg, tuple(roots), source, model, reference, x_mm, y_mm, sheet, angle)
-    if auto_calibrate is True:
-        from .joint_placement import place_joint
+    from . import joint_placement as joint
 
+    if auto_calibrate is True:
+        require(model == "BC547", "only BC547 supports joint calibration and placement")
         require(
             not capture_only and from_capture is None,
             "capture options require a standalone placement",
         )
-        return place_joint(args, allow_desktop, confirm, expected_plan_sha256)
+        return joint.place_joint(args, allow_desktop, confirm, expected_plan_sha256)
     require(auto_calibrate is False and allow_desktop is False, "invalid joint options")
     plan, identity = _plan(*args)
-    digest = _digest(_encode(plan))
-    state = cal._local(cfg, "placement/" + digest + ".json")
+    # The standalone confirmation never authorizes rebuilding an index. A
+    # missing index must not make an archived capture look like a new request.
+    digest, state, history, restore = joint._history(cfg, plan)
+    require(not restore, "review archived placement before retry")
     if not confirm:
-        capture, verified = _history(cfg, state, plan, digest)
+        capture, verified = history
         return {
             "executed": False,
             "plan": plan,
@@ -484,8 +620,19 @@ def place_device(
     require(expected_plan_sha256 == digest, "confirmation mismatch")
     with writer(independent=True):
         require(_plan(*args)[0] == plan, "placement plan changed")
+        require(
+            joint._history(cfg, plan) == (digest, state, history, False),
+            "placement history changed",
+        )
         return _execute_locked(
-            cfg, plan, identity, digest, state, capture_only, from_capture
+            cfg,
+            plan,
+            identity,
+            digest,
+            state,
+            capture_only,
+            from_capture,
+            expected_history=history,
         )
 
 
@@ -499,6 +646,7 @@ def _execute_locked(
     from_capture=None,
     *,
     expected_history=None,
+    guard=None,
 ):
     saved, verified = _history(cfg, state, plan, digest)
     if expected_history is not None:
@@ -517,21 +665,35 @@ def _execute_locked(
             def checkpoint(name):
                 stage(name)
                 if name == "commit_once":
+                    require(not state.exists(), "placement state changed before commit")
+                    require(
+                        cal._lookup(cfg, identity) == plan["calibration"],
+                        "calibration changed before commit",
+                    )
                     cal._atomic(state, {"pending": str(folder)})
+                elif name == "save":
+                    cal._expect_marker(state, {"pending": str(folder)})
+                    require(
+                        cal._lookup(cfg, identity) == plan["calibration"],
+                        "calibration changed before save",
+                    )
 
-            return _capture(con, folder, plan, checkpoint)
+            result = _capture(con, folder, plan, checkpoint)
+            cal._expect_marker(state, {"pending": str(folder)})
+            return result
 
-        saved = _run(cfg, plan, digest, identity, CAPTURE, capture)
+        saved = _run(cfg, plan, digest, identity, CAPTURE, capture, guard)
+        cal._expect_marker(state, {"pending": saved["directory"]})
         cal._atomic(state, {"capture": saved["job_id"]})
         executed = True
     else:
         executed = False
     if capture_only:
         return {"executed": executed, **saved}
-    return _finish(cfg, plan, digest, identity, saved, state)
+    return _finish(cfg, plan, digest, identity, saved, state, guard)
 
 
-def _finish(cfg, plan, digest, identity, saved, state):
+def _finish(cfg, plan, digest, identity, saved, state, guard=None):
     from .placement_records import check_addition, prepare_output, verify_sdf
 
     raw = Path(saved["directory"])
@@ -546,6 +708,7 @@ def _finish(cfg, plan, digest, identity, saved, state):
     )
 
     def finish(con, folder, plan, stage):
+        cal._expect_marker(state, {"capture": saved["job_id"]})
         project = folder / "Circuit.pdsprj"
         native._private_temp(folder)
         with project.open("xb") as stream:
@@ -554,13 +717,19 @@ def _finish(cfg, plan, digest, identity, saved, state):
         with (folder / "committed.png").open("xb") as stream:
             stream.write((raw / "committed.png").read_bytes())
         stage("reopen")
+        require(
+            cal._lookup(cfg, identity) == plan["calibration"],
+            "calibration changed before reopen",
+        )
         pid = native._open(con, project)
         _, im = native._frame(con, folder, "reopened")
         stage("logical_sdf")
+        cal._expect_marker(state, {"capture": saved["job_id"]})
         sdf = folder / "native.sdf"
         con.export_netlist(str(sdf), include_details=False, direct_file=True)
         native._close(con)
         stage("verify_output")
+        cal._expect_marker(state, {"capture": saved["job_id"]})
         require(project.read_bytes() == output, "reopen changed project")
         _, end = _points(im, target)
         require(
@@ -572,7 +741,7 @@ def _finish(cfg, plan, digest, identity, saved, state):
         )
         native._check_reopen(folder, plan["model"], end)
         new = check_addition(output, project, source, plan, target["reference"])
-        metrics = verify_sdf(baseline, sdf, target["reference"])
+        metrics = verify_sdf(baseline, sdf, target["reference"], model=plan["model"])
         return {
             "capture_job": saved["job_id"],
             "pid": pid,
@@ -583,6 +752,7 @@ def _finish(cfg, plan, digest, identity, saved, state):
             "netlist": metrics,
         }
 
-    result = _run(cfg, plan, digest, identity, TOOL, finish)
+    result = _run(cfg, plan, digest, identity, TOOL, finish, guard)
+    cal._expect_marker(state, {"capture": saved["job_id"]})
     cal._atomic(state, {"verified": result["job_id"], "capture": saved["job_id"]})
     return {"executed": True, **result}

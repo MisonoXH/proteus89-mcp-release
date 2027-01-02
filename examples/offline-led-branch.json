@@ -1,0 +1,13 @@
+{
+  "devices": [
+    {"reference": "D1", "model": "LED-RED", "x_mm": -50.8, "y_mm": 0},
+    {"reference": "R1", "model": "RES", "value": "330", "x_mm": 50.8, "y_mm": 0},
+    {"reference": "C1", "model": "CAP", "angle": 90, "value": "100nF", "x_mm": 0, "y_mm": 50.8}
+  ],
+  "connections": [
+    {"pins": ["D1.A", "R1.1", "C1.1"], "junction": {"x_mm": 0, "y_mm": 0}},
+    {"pin": "R1.2", "rail": "VCC", "position": {"x_mm": 76.2, "y_mm": 12.7}},
+    {"pin": "D1.K", "rail": "GND", "position": {"x_mm": -76.2, "y_mm": -12.7}},
+    {"pin": "C1.2", "rail": "GND", "position": {"x_mm": -25.4, "y_mm": 35.56}}
+  ]
+}

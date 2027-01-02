@@ -429,6 +429,23 @@ def iter_descendants(root: int) -> list[int]:
     return found
 
 
+def dialog_labels(hwnd: int, pid: int) -> list[str]:
+    """Read only visible static labels belonging to this process, never edit fields."""
+    labels = []
+    for child in iter_descendants(hwnd):
+        try:
+            if (win32process.GetWindowThreadProcessId(child)[1] == pid
+                    and win32gui.GetClassName(child) == "Static" and is_visible(child)):
+                text = _message_text(child, maximum=512).strip()
+                if text:
+                    labels.append(text)
+        except (win32gui.error, OSError):
+            continue  # The startup dialog can disappear during enumeration.
+        if len(labels) == 6:
+            break
+    return labels
+
+
 def _control_info(hwnd: int, *, checked: int | None = None) -> ControlInfo:
     rect = win32gui.GetWindowRect(hwnd)
     cls = win32gui.GetClassName(hwnd)

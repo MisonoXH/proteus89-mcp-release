@@ -4,6 +4,7 @@ from __future__ import annotations
 import struct
 from collections import Counter
 from dataclasses import dataclass, replace
+from itertools import pairwise
 
 from proteus89_mcp.pdsprj_reader import (
     _parse_dsn,
@@ -15,7 +16,16 @@ from proteus89_mcp.symbols import symbol_pins
 from proteus89_mcp.transforms import orient_native
 
 from ..graph_records import _members, _pack, _references
-from .base import GRID, GROUND, POWER, WIRE_HEADER, _intersects, _marker, _pstr
+from .base import (
+    GRID,
+    GROUND,
+    POWER,
+    WIRE_HEADER,
+    _intersects,
+    _marker,
+    _pstr,
+    _wire_conflict,
+)
 
 
 @dataclass(frozen=True)
@@ -102,6 +112,12 @@ def _xy(x, y):
     return x*GRID, y*GRID
 
 
+def _tee_record(x, y, refs):
+    """8.9 type 1, position and four slots. All 18 base controls use the first three."""
+    a, b, c = refs
+    return struct.pack("<Bii4I", 1, x, y, a, b, c, 0)
+
+
 class Sheet:
     def __init__(self, blank, devices):
         self.blank = blank
@@ -117,6 +133,7 @@ class Sheet:
         self.data = bytearray()
         self.rows, self.caches = [], []
         self.points, self.slots = {}, {}
+        self.joints = {}
         self.segments = []
         self.routes = []
 
@@ -138,36 +155,57 @@ class Sheet:
             self.points[name] = (xy[0]+dx, xy[1]+dy)
             self.slots[name] = len(self.data)-4*(len(dev.pins)-i)
 
+    def tee(self, name, xy):
+        if name in self.points or xy in self.points.values():
+            raise ValueError("occupied junction")
+        self.points[name] = xy
+        self.joints[name] = 0
+        self.slots[name] = len(self.data) + 9
+        self.data += _tee_record(*xy, (0, 0, 0))
+
     def wire(self, a, b, bends=()):
+        if a == b or any(self.joints.get(n, 0) >= 3 for n in (a, b)):
+            raise ValueError("expected distinct endpoints with free slots")
+        joints = tuple(self.points[n] for n in (a, b) if n in self.joints)
         points = [self.points[a], *bends, self.points[b]]
-        for p, q in zip(points, points[1:]):
+        for p, q in pairwise(points):
             if (p[0] == q[0]) == (p[1] == q[1]):
                 raise ValueError("zero-length or diagonal segment")
-            if any(_intersects(p, q, u, v) for u, v in self.segments):
+            if any(_wire_conflict(p, q, u, v, joints=joints) for u, v in self.segments):
                 raise ValueError("intersecting branches")
             if any(_intersects(p, q, v, v) for name, v in self.points.items() if name not in (a, b)):
                 raise ValueError("segment touches unrelated pin")
         if len(points) == 4 and _intersects(*points):
             raise ValueError("self-intersecting path")
-        self.segments.extend(zip(points, points[1:]))
+        self.segments.extend(pairwise(points))
         addr = self.start + len(self.definitions) + len(self.data)
         for name in (a, b):
             slot = self.slots[name]
             if _u32(self.data, slot):
                 raise ValueError("occupied endpoint")
             struct.pack_into("<I", self.data, slot, addr)
+            if name in self.joints:
+                self.joints[name] += 1
+                self.slots[name] += 4
         self.data += WIRE_HEADER + struct.pack("<H", len(points))
         self.data += b"".join(struct.pack("<ii", *p) for p in points)
         self.routes.append({"from": a, "to": b, "points": [list(p) for p in points], "offset": addr})
 
-    def rail(self, pin, symbol, x, y):
-        name = ("VCC" if symbol == POWER else "GND") + ":" + pin
+    def terminal(self, name, symbol, x, y):
+        if name in self.points or symbol not in (POWER, GROUND):
+            raise ValueError("duplicate or unsupported rail")
         self.data += _marker(symbol, _xy(x, y))
         self.slots[name] = len(self.data)-4
         self.points[name] = _xy(x, y+(-1 if symbol == POWER else 1))
+
+    def rail(self, pin, symbol, x, y):
+        name = ("VCC" if symbol == POWER else "GND") + ":" + pin
+        self.terminal(name, symbol, x, y)
         self.wire(pin, name, [(x*GRID, self.points[pin][1])])
 
     def build(self):
+        if any(count != 3 for count in self.joints.values()):
+            raise ValueError("incomplete three-way junction")
         dsn, cdb = _members(self.blank)
         out = bytearray(dsn)
         # Symbol definitions precede both sheets. Only the second sheet and
@@ -179,7 +217,7 @@ class Sheet:
         out[63665:63665] = self.definitions
         parsed = _parse_dsn(bytes(out))
         refs = _references(bytes(out), parsed)
-        ends = Counter(r.target for r in refs if r.kind in ("pin", "terminal", "attachment") and r.target)
+        ends = Counter(r.target for r in refs if r.kind in ("pin", "terminal", "attachment", "junction") and r.target)
         if ends != Counter({r["offset"]: 2 for r in self.routes}):
             raise ValueError("inconsistent wire references")
         n = len(self.rows)

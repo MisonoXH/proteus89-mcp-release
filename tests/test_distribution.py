@@ -26,6 +26,10 @@ DIGESTS = {
     "1.1.0": [
         "183591a767909ea69c037fdf3704e6d6bf3f8fc8f4275fcfcc15690f366bd04c",
         "7c8d7d9091ea3b9fe1e8578e606a04a1ac1d820608624c5458ac6ffeb0b263d1"
+    ],
+    "1.2.0": [
+        "1c95b0fcbad2914f0b88693e0cb108b105cf0e268a1528f643f70bfe354d8987",
+        "c495c2f20f86665ee8301084bd4c692f9daed6d41b8efe4ad7d26f2afa4a5be4"
     ]
 }
 
@@ -57,8 +61,14 @@ def test_release(version):
         "NOTICE.md": "NOTICE.md",
         "mcp-config.example.json": f"examples/mcp-config.{version}.json",
     }
-    if version == "1.1.0":
+    if version in {"1.1.0", "1.2.0"}:
         copies["device-queries-1.1.json"] = "docs/device-queries-1.1.json"
+    if version == "1.2.0":
+        copies["mcp-config.example.json"] = "examples/mcp-config.1.2.json"
+        copies["mcp-config.offline.json"] = "examples/mcp-config.offline.json"
+        copies["offline-tools-1.2.json"] = "docs/offline-tools-1.2.json"
+        for case in ("rc", "rc-edit", "rc-taps", "at89c51", "led-branch", "not-chain"):
+            copies[f"offline-{case}.json"] = f"examples/offline-{case}.json"
     with ZipFile(DIST / bundle) as z:
         assert z.testzip() is None
         assert sorted(z.namelist()) == sorted([whl, whl + ".sha256", *copies])
@@ -76,6 +86,14 @@ def test_release(version):
         if version == "1.1.0":
             assert ".venv-1.1.0" in server["command"]
             assert env["PROTEUS_MCP_DEVICE_LIBRARY"] == env["PROTEUS_MCP_ALLOWED_ROOTS"]
+        if version == "1.2.0":
+            offline = json.loads(z.read("mcp-config.offline.json"))["mcpServers"]["proteus89-offline"]
+            assert offline["command"] == server["command"]
+            assert offline["env"] == {"PROTEUS_MCP_READ_ONLY": "1"}
+            assert "--allow-copies" not in offline["args"]
+            assert offline["args"][5] == "proteus89_mcp.offline_server"
+            assert offline["args"][6::2] == ["--workspace", "--blank-project", "--library-dir"]
+        if version in {"1.1.0", "1.2.0"}:
             tools = json.loads(z.read("device-queries-1.1.json"))["tools"]
             assert [t["name"] for t in tools] == ["proteus_search_devices", "proteus_device_info"]
             for tool in tools:

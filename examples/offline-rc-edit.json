@@ -1,0 +1,8 @@
+{
+  "source_job_id": "<RC_JOB_ID>",
+  "edits": [
+    {"reference": "R1", "angle": 90},
+    {"reference": "C1", "angle": 270}
+  ],
+  "reroute_attached": true
+}

@@ -1,37 +1,41 @@
 # Proteus 8.9 SP2 MCP
 
-在 Windows 上通过本地 stdio MCP 服务检查原理图、核对网表、运行仿真和读取波形。需要已授权的 Proteus 8 Professional 8.9 SP2。
+**[Python 1.2.0](https://github.com/MisonoXH/proteus89-mcp-release/releases/tag/v1.2.0)** 可以从器件清单和连接表离线生成新的原理图副本。先在 Windows 上准备一份保存过的 DEFAULT 空白工程和匹配的 Proteus 8.9 SP2 授权元件库。预览和生成全程不操作桌面。
 
-**Python 1.1.0** 默认提供 35 个工具。配置本地元件库后，1.1.0 额外提供 `proteus_search_devices` 和 `proteus_device_info`，共 37 个工具。可先查型号和封装，再核对候选引脚及工程内嵌定义。[查询示例](RELEASE.md#查询接口) · [接口定义](docs/device-queries-1.1.json)
+[安装与回退](RELEASE.md) · [离线工具](docs/tools.md#离线生成原理图) · [支持范围与路线图](docs/roadmap.md) · [发行校验](docs/verification.md)
 
-## 元件生成与放置限制
+## 选择服务
 
-**查到型号不代表可以自动放置。** 1.1.0 的元件库接口只读。公开版没有按型号和坐标放置任意元件、自动补齐标定或自动布线的 MCP 工具。
+| 需求 | 入口 | 如何开始 |
+|---|---|---|
+| 离线放置、接线、旋转和查看生成任务 | `proteus89_mcp.offline_server`，独立提供 [5 个工具](docs/offline-tools-1.2.json) | [只读配置](examples/mcp-config.offline.json) · [空白工程与库预检](RELEASE.md) |
+| 检查已有工程、读取网表、仿真和波形 | `proteus89_mcp`，默认 [35 个工具](docs/tools.md) | [普通服务配置](examples/mcp-config.1.2.json) |
+| 查询本机型号、封装和引脚 | 普通服务配置元件库后增加 [2 个只读查询](docs/device-queries-1.1.json)，共 37 项 | [查询示例](docs/install-1.1.0.md#查询接口) |
 
-| 想做的事 | 1.1.0 支持范围 |
-|---|---|
-| 查元件、封装和引脚 | 配置本机元件库后可查。引脚信息取决于库或工程内嵌定义，遇到同名型号要核对来源和封装。 |
-| 生成电路 | `proteus_generate_circuit` 仅支持已标定的 RC、分压器、NOT、二输入或三输入 NAND、74LS390 计数器、AT89C51 和 AT89C52 固定布局。 |
-| 修改已有工程 | 可在副本上修改受支持的属性。`proteus_place_probes` 用于给已有引脚加测量探针，不能用来添加元件。 |
+两个服务各自提供 `proteus_task_status`。请在创建任务的服务中查询。两份配置均强制只读。
 
-**发行包和仓库都不附带标定数据。** 仅安装服务或指定元件库目录无法生成上述电路。生成和布针需要匹配的本机模板及标定记录，部分布局还需要固件。没有这些资料时，仍可检查已有工程、读取网表或查询已配置的元件库。[标定检查方法](docs/compatibility.md#工程与标定)
+## 从 RC 电路开始
 
-BC547 的自动标定和指定位置放置已在受限工程副本上分段通过实机验证，尚未作为 MCP 工具开放。[实验结果与后续路线图](docs/roadmap.md)
+1. 按[安装指南](RELEASE.md)运行 `--check-controls --models RES CAP`。仅对已通过检查的型号继续。全部五种型号都通过时，也可尝试 LED、单片机和 NOT 示例。
+2. 连接离线服务，调用 `proteus_offline_devices`。将 [RC 参数](examples/offline-rc.json)交给 `proteus_place_devices`，先查看四个器件、四条导线和四组网络。
+3. 要创建副本，按安装指南显式启用 `--allow-copies` 并解除离线服务的强制只读。重连后重新预览，核对路径、网络和摘要。使用 `confirm=true` 及对应的 `expected_plan_sha256` 确认一次。
+4. 将生成的 `job_id` 填入[旋转并调整走线](examples/offline-rc-edit.json)或[在原线上接入两条分支](examples/offline-rc-taps.json)的 `source_job_id`。两个示例均从第 3 步的结果出发，分别预览和确认。
+
+还可预览 [LED 三通](examples/offline-led-branch.json)、[AT89C51](examples/offline-at89c51.json) 和[三级 NOT](examples/offline-not-chain.json)。后两例有未驱动的输入，仅供结构验证。五类样图均已核对原生保存重开及网表，未验证新图的仿真行为。
+
+**支持范围**　RES 和 CAP 支持四个正交角度，LED-RED 限 270°，AT89C51 和 NOT 限 0°。限第 0 页、2.54 mm 网格、最多 12 件和 12 条线。仅在一套已授权安装上验证了登记过的输入。普通服务的固定布局生成与布针仍需要[单独的本机标定资料](docs/compatibility.md#工程与标定)。BC547 的 GUI 标定与放置仍属内部试验。
 
 ## 安装
 
 | 版本 | 首次安装 | 已有 Python 环境 | 使用说明 |
 |---|---|---|---|
-| [v1.1.0](https://github.com/MisonoXH/proteus89-mcp-release/releases/tag/v1.1.0) | [ZIP](dist/proteus89-mcp-1.1.0.zip) · [摘要](dist/proteus89-mcp-1.1.0.zip.sha256) | [wheel](dist/proteus89_mcp-1.1.0-py3-none-any.whl) · [摘要](dist/proteus89_mcp-1.1.0-py3-none-any.whl.sha256) | [安装指南](RELEASE.md) |
+| [v1.2.0](https://github.com/MisonoXH/proteus89-mcp-release/releases/tag/v1.2.0) | [ZIP](dist/proteus89-mcp-1.2.0.zip) · [摘要](dist/proteus89-mcp-1.2.0.zip.sha256) | [wheel](dist/proteus89_mcp-1.2.0-py3-none-any.whl) · [摘要](dist/proteus89_mcp-1.2.0-py3-none-any.whl.sha256) | [安装指南](RELEASE.md) |
+| [v1.1.0](https://github.com/MisonoXH/proteus89-mcp-release/releases/tag/v1.1.0) | [ZIP](dist/proteus89-mcp-1.1.0.zip) · [摘要](dist/proteus89-mcp-1.1.0.zip.sha256) | [wheel](dist/proteus89_mcp-1.1.0-py3-none-any.whl) · [摘要](dist/proteus89_mcp-1.1.0-py3-none-any.whl.sha256) | [安装指南](docs/install-1.1.0.md) |
 | [v1.0.0](https://github.com/MisonoXH/proteus89-mcp-release/releases/tag/v1.0.0) | [ZIP](dist/proteus89-mcp-1.0.0.zip) · [摘要](dist/proteus89-mcp-1.0.0.zip.sha256) | [wheel](dist/proteus89_mcp-1.0.0-py3-none-any.whl) · [摘要](dist/proteus89_mcp-1.0.0-py3-none-any.whl.sha256) | [安装指南](docs/install-1.0.0.md) |
 
 下载同一版本的安装包和摘要文件。可从版本页下载附件，或在仓库文件页面选择 **Download raw file**。GitHub 自动生成的 Source code 压缩包用于查看源码。
 
-1. 按[安装指南](RELEASE.md)校验文件，在独立 Python 3.12 环境安装并运行 `pip check`。
-2. 建立专用工作区，复制测试工程和依赖。修改[配置示例](examples/mcp-config.1.1.0.json)中的路径，先保留 `PROTEUS_MCP_READ_ONLY=1`。
-3. 首次连接可把下面的指令交给客户端，确认工具可用且工作区指向正确的副本。
-
-> 调用 proteus_doctor 和 proteus_status，检查版本、允许目录和桌面状态。然后用 proteus_project_info 查看工作区中 Circuit.pdsprj 的工程信息。不要启动仿真或保存工程。
+普通服务首次连接时，可以先让客户端调用 `proteus_doctor` 和 `proteus_status`，核对版本、允许目录和桌面状态。确认目标为专用工作区中的工程副本后再继续。
 
 ## 使用前先确认
 

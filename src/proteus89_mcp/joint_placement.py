@@ -1,4 +1,4 @@
-"""Single-confirmation BC547 calibration and placement on the Q1 control."""
+"""Single-confirmation placement. Only BC547 can add a missing calibration."""
 
 import json
 import re
@@ -15,49 +15,38 @@ from .writer import writer
 
 def _archive(cfg, identity, catalog):
     """A receipt locates a job. Only a current successful task can restore the index."""
-    found = None
-    for folder in cfg.workspace.iterdir():
-        if not re.fullmatch(r"dc-[0-9a-f]{12}", folder.name):
-            continue
-        report = folder / "verified.json"
-        require(
-            report.resolve() == report and cfg.is_allowed(report), "redirected receipt"
-        )
-        if not report.exists():
-            require(
-                not (folder / "capture.json").exists(),
-                "review incomplete calibration capture",
-            )
-            continue
-        require(report.is_file() and report.stat().st_size <= 65536, "invalid receipt")
-        receipt = json.loads(report.read_bytes())
-        if receipt["plan"] != identity:
-            continue
-        require(found is None, "ambiguous calibration archives")
-        job = receipt["job_id"]
-        require(isinstance(job, str), "missing calibration job")
-        cached = cal._lookup(cfg, identity, archived_job=job)
-        require(
-            cached["state"] == "hit" and cached["directory"] == str(folder),
-            "stale calibration archive",
-        )
-        capture = json.loads((folder / "capture.json").read_bytes())
-        require(
-            capture["plan"] == identity
-            and capture["job_id"] == receipt["capture_job_id"]
-            and cal._folder(cfg, capture["job_id"]) == folder
-            and capture["native"] == receipt["native"],
-            "calibration capture mismatch",
-        )
-        native.replay_capture(folder, identity, capture["native"])
-        verified = cal._verify(cfg, folder, catalog, identity)
-        require(
-            _encode(verified) == _encode({key: receipt[key] for key in verified})
-            and capture["native"]["saved_sha256"] == verified["project_sha256"],
-            "calibration recheck failed",
-        )
-        found = cached
-    return found
+    archived = cal._archived_receipt(cfg, identity)
+    if not archived:
+        return None
+    folder, receipt = archived
+    job = receipt["job_id"]
+    require(isinstance(job, str), "missing calibration job")
+    cached = cal._lookup(cfg, identity, archived_job=job)
+    require(
+        cached["state"] == "hit" and cached["directory"] == str(folder),
+        "stale calibration archive",
+    )
+    _replay_calibration(cfg, identity, catalog, folder, receipt)
+    return cached
+
+
+def _replay_calibration(cfg, identity, catalog, folder, receipt):
+    """Check the captured picker, copy, native netlist and verification receipt."""
+    capture = json.loads((folder / "capture.json").read_bytes())
+    require(
+        capture["plan"] == identity
+        and capture["job_id"] == receipt["capture_job_id"]
+        and cal._folder(cfg, capture["job_id"]) == folder
+        and capture["native"] == receipt["native"],
+        "calibration capture mismatch",
+    )
+    native.replay_capture(folder, identity, capture["native"])
+    verified = cal._verify(cfg, folder, catalog, identity)
+    require(
+        _encode(verified) == _encode({key: receipt[key] for key in verified})
+        and capture["native"]["saved_sha256"] == verified["project_sha256"],
+        "calibration recheck failed",
+    )
 
 
 def _history(cfg, plan):
@@ -105,10 +94,14 @@ def _history(cfg, plan):
     return digest, state, (capture, verified), bool(verified or (capture and not saved))
 
 
-def _preview(args, allow_desktop):
+def _preview(args, allow_desktop, *, prepared=None, auto_calibrate=True):
     cfg, roots, source, model, *target = args
     original = place._source(cfg, source)
-    identity, catalog = cal._prepare(cfg, roots, model)
+    require(
+        not auto_calibrate or model == "BC547", "only BC547 supports joint calibration"
+    )
+    identity, catalog = prepared or cal._prepare(cfg, roots, model)
+    require(identity["model"] == model, "wrong calibration identity")
     cached = cal._lookup(cfg, identity)
     require(
         cached["state"] in {"hit", "missing"},
@@ -116,11 +109,15 @@ def _preview(args, allow_desktop):
     )
     action = "reuse"
     if cached["state"] == "missing":
+        require(auto_calibrate, "verified calibration required")
         cached = _archive(cfg, identity, catalog)
         action = "restore_index" if cached else "calibrate"
     if cached:
         plan = place._bound_plan(cfg, original, identity, cached, *target)
         _, _, (capture, verified), restore = _history(cfg, plan)
+        require(not restore or auto_calibrate, "review archived placement before retry")
+        if prepared is not None and verified:
+            place.replay_placement(cfg, plan, capture, verified)
     else:
         source_hash = sha256_file(original)
         require(
@@ -136,9 +133,13 @@ def _preview(args, allow_desktop):
     if verified:
         phase, actions = "reuse_verified", []
     elif capture:
-        phase, actions = "resume_capture", actions[actions.index("verify_new_Q2") :]
+        first = cached["reference"][0]
+        phase, actions = (
+            "resume_capture",
+            actions[actions.index("verify_new_" + first + "2") :],
+        )
     joint = {
-        "schema": "bc547.joint.v1",
+        "schema": "bc547.joint.v1" if auto_calibrate else "device.cached_placement.v1",
         "allow_desktop": allow_desktop,
         "requires_desktop": not verified,
         "calibration_action": action,
@@ -168,14 +169,16 @@ def _preview(args, allow_desktop):
     }
 
 
-def _complete_calibration(cfg, roots, joint):
+def _complete_calibration(cfg, roots, joint, guard=None):
     identity = joint["calibration_plan"]
     plan = joint["placement"]
     action = joint["calibration_action"]
     if action == "calibrate":
         require(place.win32api.GetSystemMetrics(80) == 1, "requires one display")
         place.winapi.move_pointer(*place.winapi._cursor_point())
-        result = cal._calibrate_locked(cfg, roots, identity, plan["calibration_sha256"])
+        result = cal._calibrate_locked(
+            cfg, roots, identity, plan["calibration_sha256"], guard
+        )
         return result["cache"]
     cached = plan["calibration"]
     if action == "restore_index":
@@ -190,15 +193,19 @@ def _complete_calibration(cfg, roots, joint):
     return cached
 
 
-def _execute(args, joint, digest):
+def _execute(args, joint, digest, guard=None):
     cfg, roots = args[:2]
     journal = Journal(cfg)
     task = journal.start("joint_device_placement")
     action = joint["calibration_action"]
     try:
         journal.mark(task, plan_sha256=digest, stage=action, calibration_action=action)
-        cached = _complete_calibration(cfg, roots, joint)
+        if guard is not None:
+            guard(task)
+        cached = _complete_calibration(cfg, roots, joint, guard)
         journal.mark(task, stage="bind_placement", calibration_job_id=cached["job_id"])
+        if guard is not None:
+            guard(task)
         bound, identity = place._plan(*args)
         require(
             identity == joint["calibration_plan"] and bound["calibration"] == cached,
@@ -226,13 +233,15 @@ def _execute(args, joint, digest):
             placement_sha256=key,
             capture_job_id=joint["capture_job_id"],
         )
+        if guard is not None:
+            guard(task)
         if restore:
             index = {"capture": capture["job_id"]}
             if verified:
                 index["verified"] = verified["job_id"]
             cal._atomic(state, index)
         result = place._execute_locked(
-            cfg, bound, identity, key, state, expected_history=history
+            cfg, bound, identity, key, state, expected_history=history, guard=guard
         )
         journal.finish(
             task,

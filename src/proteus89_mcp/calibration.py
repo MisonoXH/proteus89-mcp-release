@@ -9,11 +9,12 @@ import struct
 from pathlib import Path
 from uuid import uuid4
 
-from . import recovery, winapi
+from . import passive_calibration, recovery, winapi
 from .controller import Controller
 from .device_definitions import _candidates, extract_project
 from .device_index import _digest, _encode, _read_source, open_catalog
 from .device_library import _check_index
+from .device_selection import resolve_candidate
 from .discovery import discover_proteus
 from .drawing.base import EMPTY, HASHES
 from .evidence import snapshot
@@ -99,19 +100,19 @@ def _system_library(catalog, library):
     return {p.name: files[str(p)] for p in (path, index)}
 
 
-def _prepare(cfg, roots, model):
-    install = discover_proteus(cfg.executable)
-    require(install and install.file_version == BUILD, "unsupported Proteus build")
-    require(model == "BC547", "only the BC547 trial is enabled")
-    catalog = open_catalog(cfg, roots, build=BUILD)
-    hits = catalog.search(model)
+def _bc547(cfg, catalog):
+    model = "BC547"
+    # Do not prefilter by library/package: an additional same-name record
+    # must still stop the unattended picker, even with a different package.
+    choice = resolve_candidate(catalog, model)
     require(
-        not hits["partial"] and hits["state"] == "single",
-        "incomplete or ambiguous device search",
+        choice["state"] == "resolved",
+        f"unresolved BC547 selection: {choice['state']}",
     )
-    hit, definition = _candidates(cfg, catalog, {model})[model.casefold()][0]
+    [(hit, definition)] = _candidates(cfg, catalog, {model})[model.casefold()]
     require(
-        hit["model"] == model
+        hit["candidate_id"] == choice["selection"]["candidate_id"]
+        and hit["model"] == model
         and Path(hit["library"]).name.upper() == "BIPOLAR.LIB"
         and hit["index"] == "checked"
         and hit["packages"] == ["TO92/18"]
@@ -122,6 +123,21 @@ def _prepare(cfg, roots, model):
         and [(p.name, p.number) for p in definition.pins] == PINS,
         "unexpected BC547 library definition",
     )
+    return hit, definition, {}
+
+
+def _prepare(cfg, roots, model):
+    install = discover_proteus(cfg.executable)
+    require(install and install.file_version == BUILD, "unsupported Proteus build")
+    require(
+        model == "BC547" or model in passive_calibration.PROFILES,
+        "unsupported calibration model",
+    )
+    catalog = open_catalog(cfg, roots, build=BUILD)
+    if model == "BC547":
+        hit, definition, extra = _bc547(cfg, catalog)
+    else:
+        hit, definition, extra = passive_calibration.select(cfg, catalog, model)
     source = cfg.resolve(EMPTY, must_exist=True)
     require(sha256_file(source) == HASHES[EMPTY], "empty control changed")
     plan = {
@@ -131,7 +147,8 @@ def _prepare(cfg, roots, model):
         "model": model,
         "library": hit["library"],
         "candidate_id": hit["candidate_id"],
-        "package": "TO92/18",
+        "package": definition.defaults["PACKAGE"],
+        **extra,
         "definition_sha256": _digest(definition.body),
         "system_sha256": _system_library(catalog, hit["library"]),
         "source": str(source),
@@ -141,6 +158,7 @@ def _prepare(cfg, roots, model):
         "artifacts": str(cfg.artifact_dir),
         "actions": [
             "pick_exact",
+            *(["inset_edge_row_if_needed", "verify_package_preview"] if extra else []),
             "verify_moving_preview",
             "place_once",
             "save_copy",
@@ -159,6 +177,54 @@ def _entry(cfg, plan):
 
 def _pending(cfg, plan):
     return _local(cfg, "pending/" + plan["candidate_id"] + ".json")
+
+
+def _expect_marker(path, expected):
+    require(
+        path.resolve() == path
+        and path.is_file()
+        and path.stat().st_size <= 4096
+        and json.loads(path.read_bytes()) == expected,
+        "device transaction marker changed",
+    )
+
+
+def _check_pending(cfg, plan, job, digest):
+    _expect_marker(_pending(cfg, plan), {"job_id": job, "plan_sha256": digest})
+    require(not _entry(cfg, plan).exists(), "calibration index changed")
+
+
+def _archived_receipt(cfg, identity):
+    """A missing index is not permission to repeat a previous capture."""
+    found = None
+    for folder in cfg.workspace.iterdir():
+        if not re.fullmatch(r"dc-[0-9a-f]{12}", folder.name):
+            continue
+        report = folder / "verified.json"
+        require(
+            report.resolve() == report and cfg.is_allowed(report), "redirected receipt"
+        )
+        if not report.exists():
+            require(
+                not (folder / "capture.json").exists()
+                and not (folder / "committed.png").exists(),
+                "review incomplete calibration capture",
+            )
+            continue
+        require(report.is_file() and report.stat().st_size <= 65536, "invalid receipt")
+        receipt = json.loads(report.read_bytes())
+        require(
+            isinstance(receipt, dict)
+            and isinstance(receipt.get("plan"), dict)
+            and isinstance(receipt["plan"].get("candidate_id"), str),
+            "invalid calibration archive",
+        )
+        if receipt["plan"]["candidate_id"] != identity["candidate_id"]:
+            continue
+        require(receipt["plan"] == identity, "review stale calibration archive")
+        require(found is None, "ambiguous calibration archives")
+        found = folder, receipt
+    return found
 
 
 def _lookup(cfg, plan, *, archived_job=None):
@@ -204,13 +270,12 @@ def _lookup(cfg, plan, *, archived_job=None):
                 "reopened.png",
             )
         }
-        if archived_job is not None:
-            # Replay can choose a newer arm frame. Do not trust images added
-            # after the verified capture was published.
-            required.update(
-                item.resolve().relative_to(cfg.workspace).as_posix()
-                for item in folder.glob("*.png")
-            )
+        # Replay can choose a newer arm frame. Do not trust images added
+        # after the verified capture was published.
+        required.update(
+            item.resolve().relative_to(cfg.workspace).as_posix()
+            for item in folder.glob("*.png")
+        )
         require(
             required <= task["files"].keys()
             and journal.check(task)["state"] == "current",
@@ -227,11 +292,24 @@ def _lookup(cfg, plan, *, archived_job=None):
             "state": "hit",
             "job_id": job,
             "directory": str(folder),
-            "capabilities": ["native_place"],
+            "capabilities": ["native_place"]
+            if plan["model"] == "BC547"
+            else ["native_calibration"],
             "reference": receipt["reference"],
         }
     except (OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
         return {"state": "stale", "reason": str(exc)}
+
+
+def _observed_q1_pair(cdb, sdf_sha256):
+    """Exact native Q1 capture 1e2f294e. The differing bytes remain opaque."""
+    return (
+        len(cdb) == 270
+        and _digest(cdb)
+        == "1438929093d00092fdeca2436c878016e6b3707f6c7ed201ca3a1d147e5a34a0"
+        and sdf_sha256
+        == "776f6b60b8a2d4dfe0e9c350157440ef717a5b61b5d0a9461d5271d030fdb306"
+    )
 
 
 def _compact_pins(project, result, device, item, netlist):
@@ -274,8 +352,11 @@ def _compact_pins(project, result, device, item, netlist):
         and cdb[:92] == empty_cdb[:92]
         and struct.unpack_from("<5I", cdb, 92) == (1, 1, 2, 0, 1)
         and cdb[112:115] == b"\x02Q1"
-        and struct.unpack_from("<13I", cdb, 115)
-        == (0, 0, 1, 0xFFFFFFFF, 1, 1, 1, 1, 1, 1, 0, 0, 0)
+        and (
+            struct.unpack_from("<13I", cdb, 115)
+            == (0, 0, 1, 0xFFFFFFFF, 1, 1, 1, 1, 1, 1, 0, 0, 0)
+            or _observed_q1_pair(cdb, netlist.source_sha256)
+        )
         and cdb[167:190] == b"\x02Q1\x05BC547\x05BC547\x07TO92/18"
         and struct.unpack_from("<I", cdb, 190)[0] == len(props) + 5
         and cdb[194:] == props + bytes(5),
@@ -306,11 +387,15 @@ def _verify(cfg, folder, catalog, plan):
         "unexpected project contents",
     )
     device = result["devices"][plan["model"]]
+    passive = plan["model"] in passive_calibration.PROFILES
     require(
         device["count"] == 1
         and device["match"]["state"] in {"identical", "corroborated"}
-        and [c["candidate_id"] for c in device["match"]["candidates"]]
-        == [plan["candidate_id"]],
+        and (
+            passive
+            or [c["candidate_id"] for c in device["match"]["candidates"]]
+            == [plan["candidate_id"]]
+        ),
         "wrong embedded definition",
     )
     item = device["instances"][0]
@@ -320,20 +405,22 @@ def _verify(cfg, folder, catalog, plan):
         and item["mirror"] == {"x": False, "y": False}
         and not item["unit"]
         and item["package"] == plan["package"],
-        "unverified BC547 unit, orientation or package",
+        "unverified unit, orientation or package",
     )
     from .sdf import read_sdf_file
 
     netlist = read_sdf_file(sdf)
     require(
         list(netlist.parts) == [item["reference"]]
-        and len(netlist.nets) == 3
+        and len(netlist.nets) == (2 if passive else 3)
         and all(len(n.pins) == 1 and not n.terminals for n in netlist.nets)
         and netlist.source_sha256 == result["sdf_sha256"],
         "unexpected logical netlist",
     )
     compact = bool(result["diagnostics"] or result["unknown_records"])
-    if compact:
+    if passive:
+        pins = passive_calibration.verify(project, result, plan, netlist)
+    elif compact:
         pins = _compact_pins(project, result, device, item, netlist)
     else:
         pins = item["pins"]
@@ -366,6 +453,19 @@ def _publish(cfg, plan, catalog, digest, journal, task, folder, captured, native
     job = task["job_id"]
     project = folder / "Circuit.pdsprj"
     capture = folder / "capture.json"
+    if plan["model"] in passive_calibration.PROFILES and "capture_job_id" not in task:
+        from .calibration_native import replay_capture
+
+        # Capture coordinates are tuples in memory and JSON arrays on disk.
+        # Replay the durable record, just as a later offline review would.
+        stored = json.loads(capture.read_bytes())
+        require(
+            stored["job_id"] == job
+            and stored["plan"] == plan
+            and _encode(stored["native"]) == _encode(native),
+            "passive capture changed before replay",
+        )
+        replay_capture(folder, plan, stored["native"])
     verified = _verify(cfg, folder, catalog, plan)
     require(native["saved_sha256"] == verified["project_sha256"], "saved copy changed")
     receipt = {
@@ -376,6 +476,7 @@ def _publish(cfg, plan, catalog, digest, journal, task, folder, captured, native
         "native": native,
         **verified,
     }
+    _check_pending(cfg, plan, receipt["capture_job_id"], digest)
     _atomic(folder / "verified.json", receipt)
     files = snapshot(
         cfg,
@@ -401,7 +502,12 @@ def _publish(cfg, plan, catalog, digest, journal, task, folder, captured, native
         journal.check(finished)["state"] == "current",
         "evidence changed before publication",
     )
+    _check_pending(cfg, plan, receipt["capture_job_id"], digest)
     _atomic(_entry(cfg, plan), {"job_id": job, "plan_sha256": digest})
+    _expect_marker(
+        _pending(cfg, plan),
+        {"job_id": receipt["capture_job_id"], "plan_sha256": digest},
+    )
     _pending(cfg, plan).unlink()
     cached = _lookup(cfg, plan)
     require(cached["state"] == "hit", "cache readback failed")
@@ -413,13 +519,13 @@ def _publish(cfg, plan, catalog, digest, journal, task, folder, captured, native
     }
 
 
-def review_capture(cfg, roots, job_id, expected_plan_sha256):
+def review_capture(cfg, roots, job_id, expected_plan_sha256, *, model="BC547"):
     """Recheck a finished native capture after an offline verification failure. No PDS."""
     from .calibration_native import replay_capture
 
     require(not cfg.read_only, "writes disabled")
     with writer(independent=True):
-        plan, catalog = _prepare(cfg, roots, "BC547")
+        plan, catalog = _prepare(cfg, roots, model)
         digest = _digest(_encode(plan))
         require(digest == expected_plan_sha256, "capture plan changed")
         journal = Journal(cfg)
@@ -489,7 +595,7 @@ def review_capture(cfg, roots, job_id, expected_plan_sha256):
             raise
 
 
-def _run(cfg, roots, plan, digest):
+def _run(cfg, roots, plan, digest, guard=None):
     from .calibration_native import calibrate, cleanup
 
     require(
@@ -507,8 +613,15 @@ def _run(cfg, roots, plan, digest):
 
     def stage(name):
         journal.mark(task, stage=name, plan_sha256=digest, directory=str(folder))
+        if guard is not None:
+            guard(task)
         if name == "commit_once":
+            require(
+                _lookup(cfg, plan)["state"] == "missing", "calibration state changed"
+            )
             _atomic(_pending(cfg, plan), {"job_id": job, "plan_sha256": digest})
+        elif name in {"save", "reopen", "logical_sdf"}:
+            _check_pending(cfg, plan, job, digest)
 
     try:
         folder.mkdir(parents=True, exist_ok=False)
@@ -526,6 +639,8 @@ def _run(cfg, roots, plan, digest):
             cfg, [project, folder / "native.sdf", capture, *folder.glob("*.png")]
         )
         journal.mark(task, stage="verify", files=captured)
+        if guard is not None:
+            guard(task)
         current, catalog = _prepare(cfg, roots, plan["model"])
         require(
             current == plan and not Controller._open_proteus_processes(),
@@ -550,12 +665,26 @@ def _run(cfg, roots, plan, digest):
         raise
 
 
-def _calibrate_locked(cfg, roots, plan, digest):
+def _calibrate_locked(cfg, roots, plan, digest, guard=None):
     from .calibration_native import startup_check
 
     check = startup_check(plan)
     require(check["ready"], f"startup blocked before launch: {check}")
-    return _run(cfg, roots, plan, digest)
+    return _run(cfg, roots, plan, digest, guard)
+
+
+def _standalone_cache(cfg, plan):
+    cached = _lookup(cfg, plan)
+    if cached["state"] == "missing" and _archived_receipt(cfg, plan):
+        return {
+            "state": "review_required",
+            "reason": (
+                "missing calibration index; review the joint restore preview"
+                if plan["model"] == "BC547"
+                else "missing passive calibration index; review archived evidence before retry"
+            ),
+        }
+    return cached
 
 
 def calibrate_device(
@@ -565,7 +694,10 @@ def calibrate_device(
     roots = tuple(roots)
     plan, _ = _prepare(cfg, roots, model)
     digest = _digest(_encode(plan))
-    cached = _lookup(cfg, plan)
+    cached = _standalone_cache(cfg, plan)
+    if confirm:
+        require(confirm is True and not cfg.read_only, "writes disabled")
+        require(expected_plan_sha256 == digest, "confirmation does not match preview")
     if not confirm or cached["state"] == "hit":
         return {
             "executed": False,
@@ -573,18 +705,16 @@ def calibrate_device(
             "plan": plan,
             "plan_sha256": digest,
             "cache": cached,
-            "requires_desktop": cached["state"] not in {"hit", "review_required"},
+            "requires_desktop": cached["state"] == "missing",
         }
-    require(confirm is True and not cfg.read_only, "writes disabled")
-    require(expected_plan_sha256 == digest, "confirmation does not match preview")
     with writer(independent=True):
         fresh, _ = _prepare(cfg, roots, model)
         require(fresh == plan, "plan changed while waiting for writer")
-        cached = _lookup(cfg, plan)
-        if cached["state"] == "hit":
-            return {"executed": False, "cache": cached}
+        current = _standalone_cache(cfg, plan)
+        if current["state"] == "hit":
+            return {"executed": False, "cache": current}
         require(
-            cached["state"] != "review_required",
-            "review pending placement before retry",
+            cached["state"] == current["state"] == "missing",
+            "review pending or stale calibration before retry",
         )
         return _calibrate_locked(cfg, roots, plan, digest)

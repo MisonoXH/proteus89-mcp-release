@@ -1,0 +1,19 @@
+{
+  "devices": [
+    {"reference": "U1", "model": "AT89C51", "package": "DIL40", "x_mm": -60.96, "y_mm": 35.56},
+    {"reference": "D1", "model": "LED-RED", "x_mm": 15.24, "y_mm": 22.86},
+    {"reference": "R1", "model": "RES", "value": "330", "x_mm": 45.72, "y_mm": 22.86},
+    {"reference": "D2", "model": "LED-RED", "x_mm": 15.24, "y_mm": -22.86},
+    {"reference": "R2", "model": "RES", "value": "330", "x_mm": 45.72, "y_mm": -22.86}
+  ],
+  "connections": [
+    {"source": "U1.21", "target": "D1.K", "via": [{"x_mm": -5.08, "y_mm": 10.16}, {"x_mm": -5.08, "y_mm": 22.86}]},
+    {"source": "D1.A", "target": "R1.1"},
+    {"source": "U1.P2.7/A15", "target": "D2.K", "via": [{"x_mm": -5.08, "y_mm": -7.62}, {"x_mm": -5.08, "y_mm": -22.86}]},
+    {"source": "D2.A", "target": "R2.1"},
+    {"pin": "R1.2", "rail": "VCC", "position": {"x_mm": 71.12, "y_mm": 33.02}},
+    {"pin": "R2.2", "rail": "VCC", "position": {"x_mm": 71.12, "y_mm": -12.70}},
+    {"pin": "U1.$EA$", "rail": "VCC", "position": {"x_mm": -78.74, "y_mm": 2.54}},
+    {"pin": "U1.9", "rail": "GND", "position": {"x_mm": -91.44, "y_mm": 7.62}}
+  ]
+}

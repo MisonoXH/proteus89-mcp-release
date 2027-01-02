@@ -245,6 +245,34 @@ def _dialog_text(dialog_hwnd: int) -> str:
     return "\n".join(control.text for control in winapi.list_controls(dialog_hwnd, visible_only=True))
 
 
+def _startup_alert(pid: int) -> str | None:
+    """Only recognize the measured errors in an isolated, owned startup."""
+    for dialog in winapi.list_dialogs(pid):
+        if dialog.pid != pid or not dialog.visible or dialog.cls != "#32770":
+            continue
+        labels = winapi.dialog_labels(dialog.hwnd, pid)
+        if dialog.title == "原理图绘制" and "损坏文件记录 电路数据丢失" in labels:
+            return "corrupt_schematic_record"
+        if any("$MKRORIGIN" in label for label in labels):
+            return "missing_symbol"
+    return None
+
+
+def _startup_windows(pid: int, *, include_labels: bool) -> list[dict[str, Any]]:
+    """Take a last view of this child before cleanup. Only private trials need text."""
+    result = []
+    with contextlib.suppress(Exception):
+        for window in winapi.list_top_windows(pid):
+            if window.pid != pid or not window.visible:
+                continue
+            item = window.to_dict()
+            result.append(item)
+            if include_labels and window.cls == "#32770":
+                with contextlib.suppress(Exception):
+                    item["labels"] = winapi.dialog_labels(window.hwnd, pid)
+    return result
+
+
 def _sim_state(flags: dict[str, bool | None] | None, pane_state: str | None) -> str:
     """Infer a conservative menu state. Only a current pane observation can resolve ambiguity."""
     if pane_state in {"running", "paused"}:
@@ -590,9 +618,10 @@ class Controller:
                 raise ControllerError(f"Could not start {install.executable}: {exc}") from exc
             deadline = time.monotonic() + timeout
             main_window: winapi.WindowInfo | None = None
-            symbol_error = False
+            alert = None
             while time.monotonic() < deadline:
-                returncode = process.poll()
+                if process.poll() is not None:
+                    break
                 try:
                     windows = winapi.list_main_windows(process.pid)
                 except Exception:
@@ -605,38 +634,46 @@ class Controller:
                     if len(matching) == 1:
                         main_window = matching[0]
                         break
-                if returncode is not None:
-                    break
                 if child_temp is not None:
                     # A window can disappear between enumeration and inspection.
                     with contextlib.suppress(Exception):
-                        symbol_error = any(
-                            dialog.visible and dialog.cls == "#32770"
-                            and "$MKRORIGIN" in _dialog_text(dialog.hwnd)
-                            for dialog in winapi.list_dialogs(process.pid)
-                        )
-                    if symbol_error:
+                        alert = _startup_alert(process.pid)
+                    if alert:
                         break
                 time.sleep(0.12)
             if main_window is None:
-                details: list[dict[str, Any]] = []
-                try:
-                    details = [window.to_dict() for window in winapi.list_top_windows(process.pid)]
-                except Exception:
-                    pass
-                if process.poll() is None:
+                # TerminateProcess can itself produce exit code 1. Preserve the original
+                # state and any blocking windows before touching the owned child.
+                observed = [] if process.poll() is not None else _startup_windows(
+                    process.pid, include_labels=child_temp is not None,
+                )
+                before = process.poll()
+                if before is None:
                     process.terminate()
                     try:
                         process.wait(timeout=3)
                     except subprocess.TimeoutExpired:
                         pass
-                if symbol_error:
-                    raise ControllerError("Proteus startup failed to resolve $MKRORIGIN. No input dispatched.")
+                if alert == "corrupt_schematic_record":
+                    reason = alert
+                    message = "Proteus reported a corrupt schematic record (损坏文件记录 电路数据丢失). No input dispatched."
+                elif alert == "missing_symbol":
+                    reason = alert
+                    message = "Proteus startup failed to resolve $MKRORIGIN. No input dispatched."
+                elif before is not None:
+                    reason = "child_exit"
+                    message = f"Proteus exited before showing a main window (child return code: {before})."
+                else:
+                    reason = "main_window_timeout"
+                    message = f"Proteus did not show a main window within {timeout:.0f}s. Child was still running."
+                titles = "; ".join(f"{w['class']} {w['title']}" for w in observed[:6])
                 raise ControllerError(
-                    f"Proteus did not show a main window within {timeout:.0f}s "
-                    f"(child return code: {process.poll()}).",
-                    hint="Check for a licence prompt or startup error on the desktop. Windows: "
-                         + "; ".join(f"{w.get('class')} {w.get('title')}" for w in details[:6]),
+                    message,
+                    hint=("Preserve the failed copy. Do not save or reopen it." if reason == "corrupt_schematic_record"
+                          else "Check for a licence prompt or startup error. Windows: " + (titles or "none observed")),
+                    details=dict(stage="startup", reason=reason, pid=process.pid, windows=observed,
+                                 returncode_before_cleanup=before, termination_requested=before is None,
+                                 returncode_after_cleanup=process.poll()),
                 )
             time.sleep(0.7)
             self.target = Target(

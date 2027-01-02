@@ -1,10 +1,9 @@
 """Circuit IR v1: the versioned, source-independent schematic data model.
 
-This is the read-only draft.  It is intentionally independent from the
-package version (``proteus89_mcp.__version__``) and from the Proteus file
-format: a future 8.9 layout decoder or a new Proteus-version adapter must
-produce the same shapes.  Upper layers never receive binary offsets as their
-working model; offsets in the IR are provenance only.
+The reader and offline builder share named objects and millimetres. A draft
+has ``project["state"] == "draft"`` and no decoder coverage or file offsets.
+Offsets on readback are provenance only. The schema version is independent
+of the package and Proteus file format versions.
 
 The corresponding human-readable field definition and the list of fields that
 are deliberately null (not yet experimentally verified) live in
@@ -23,12 +22,12 @@ SCHEMA_VERSION = "1.0.0"
 
 @dataclass
 class CircuitIR:
-    """Versioned intermediate representation returned by the offline reader.
+    """A decoded schematic or a planned schematic from the offline builder.
 
     ``components`` and ``pins`` describe every source sheet (including child
     sheets before hierarchy expansion).  ``sheets`` is the raw hierarchy.
-    ``nets`` is the effective, flattened whole-design connectivity that matches
-    a native ``Whole Design + Expand`` SDF; ``sheet_nets`` is the per-sheet
+    ``nets`` is the effective, flattened whole-design connectivity for comparison
+    with a native ``Whole Design + Expand`` SDF. ``sheet_nets`` is the per-sheet
     wire-level grouping used for editing and for ``wires[].net_id``.
 
     All coordinates in the public part of the model are millimetres.  Raw

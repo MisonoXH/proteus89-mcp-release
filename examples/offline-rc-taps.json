@@ -1,0 +1,13 @@
+{
+  "source_job_id": "<RC_JOB_ID>",
+  "devices": [
+    {"reference": "R3", "model": "RES", "value": "4700", "x_mm": 86.36, "y_mm": 20.32},
+    {"reference": "C3", "model": "CAP", "value": "100nF", "x_mm": 86.36, "y_mm": -20.32}
+  ],
+  "connections": [
+    {"wire_id": "w0:draft1", "pin": "C3.1", "junction": {"x_mm": 48.26, "y_mm": -20.32}, "via": []},
+    {"wire_id": "w0:draft1", "pin": "R3.1", "junction": {"x_mm": 48.26, "y_mm": 20.32}, "via": []},
+    {"pin": "R3.2", "rail": "VCC", "position": {"x_mm": 96.52, "y_mm": 33.02}},
+    {"pin": "C3.2", "rail": "GND", "position": {"x_mm": 96.52, "y_mm": -33.02}}
+  ]
+}

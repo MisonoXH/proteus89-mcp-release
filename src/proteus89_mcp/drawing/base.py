@@ -76,3 +76,15 @@ def _intersects(a, b, c, d):
         max(min(a[k], b[k]), min(c[k], d[k])) <= min(max(a[k], b[k]), max(c[k], d[k]))
         for k in (0, 1)
     )
+
+
+def _wire_conflict(a, b, c, d, *, joints=()):
+    """A shared endpoint is valid only at an explicit junction on distinct arms."""
+    for xy in joints:
+        if xy in (a, b) and xy in (c, d):
+            # A junction can be at either end of a bridge. A positive dot
+            # product identifies overlapping collinear legs on the same side.
+            p = b if xy == a else a
+            q = d if xy == c else c
+            return (p[0]-xy[0])*(q[0]-xy[0]) + (p[1]-xy[1])*(q[1]-xy[1]) > 0
+    return _intersects(a, b, c, d)

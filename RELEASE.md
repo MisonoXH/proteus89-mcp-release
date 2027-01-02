@@ -1,127 +1,124 @@
-# Proteus 8.9 SP2 MCP 1.1.0 安装和查询指南
+# Proteus 8.9 SP2 MCP · Python 1.2.0 安装与离线生成
 
-这是面向 Windows 交互桌面的本地 stdio MCP 服务。默认保留 35 个工具，配置本地元件库后提供 37 个工具。Python 包、命令行和 MCP 握手使用版本号 `1.1.0`。保留 1.0.0 正式版的环境和配置。此包不包含 Proteus、商业库、标定样本、工程或固件。
+用一份常规保存的 DEFAULT 空白工程和匹配的本机授权元件库，就可以从器件清单和连接表生成新的原理图副本。生成、接线、旋转和回读都在本地完成，无需启动 Proteus。仅支持下表列出的器件和已登记的文件指纹。发行包不含 Proteus、元件库、工程、固件、标定缓存或本机证据。
 
-## 独立安装
+| 用途 | 只读配置示例 | 服务及接口文件 |
+|---|---|---|
+| 从清单生成原理图 | `mcp-config.offline.json` | `proteus89_mcp.offline_server` 独立提供 5 个工具，参数与权限见 `offline-tools-1.2.json` |
+| 沿用已有工程操作与查询 | `mcp-config.example.json` | `proteus89_mcp` 默认提供 35 个工具。按需配置本机库后增加 2 个只读查询，见 `device-queries-1.1.json` |
 
-已验收环境为 Windows 11、Python 3.12 x64 和已授权的中文 Proteus 8.9 SP2（8.9.28501.0）。查询使用本机安装信息和元件库，无需打开 Proteus。
+按用途选择入口。两个服务都有 `proteus_task_status`，查询离线任务时请使用离线服务。普通服务的库查询设置不会启用离线写入。两份配置示例都没有写入权限。
 
-将 ZIP 和同名 `.sha256` 文件放在同一目录。在 PowerShell 中校验并解压到新的目录。下列命令假设当前目录为 `C:\ProteusMCP`。
+## 1. 在独立环境安装
+
+从 [v1.2.0 发布页](https://github.com/MisonoXH/proteus89-mcp-release/releases/tag/v1.2.0) 下载 ZIP 和同名的 `.sha256` 校验文件。在 Windows PowerShell 中进入下载目录，示例为 `C:\ProteusMCP`。准备新的解压目录和独立的 Python 3.12 环境。保留既有的 1.1.0 环境。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$zip = 'proteus89-mcp-1.1.0.zip'
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne ((Get-Content "$zip.sha256") -split '\s+')[0]) { throw 'ZIP SHA-256 mismatch' }
-Expand-Archive -LiteralPath $zip -DestinationPath .\release-1.1.0
-$wheel = '.\release-1.1.0\proteus89_mcp-1.1.0-py3-none-any.whl'
-if ((Get-FileHash $wheel -Algorithm SHA256).Hash -ne ((Get-Content "$wheel.sha256") -split '\s+')[0]) { throw 'wheel SHA-256 mismatch' }
-py -3.12 -m venv .venv-1.1.0
-$python = '.\.venv-1.1.0\Scripts\python.exe'
+$zip = 'proteus89-mcp-1.2.0.zip'
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne ((Get-Content "$zip.sha256") -split '\s+')[0]) { throw 'ZIP SHA-256 mismatch' }
+Expand-Archive -LiteralPath $zip -DestinationPath .\release-1.2.0
+$wheel = '.\release-1.2.0\proteus89_mcp-1.2.0-py3-none-any.whl'
+if ((Get-FileHash -LiteralPath $wheel -Algorithm SHA256).Hash -ne ((Get-Content "$wheel.sha256") -split '\s+')[0]) { throw 'wheel SHA-256 mismatch' }
+py -3.12 -m venv .venv-offline
+$python = '.\.venv-offline\Scripts\python.exe'
 & $python -I -m pip install $wheel
 & $python -I -m pip check
 & $python -I -m proteus89_mcp --version
-New-Item -ItemType Directory -Path .\projects -Force | Out-Null
 ```
 
-已有独立环境时，可单独下载并核对 wheel。离线安装需预先备齐 Python 依赖，将安装命令改为 `& $python -I -m pip install --no-index --find-links .\deps $wheel`。预期版本输出为 `proteus89-mcp 1.1.0`。
+预期版本为 `1.2.0`。离线安装时，请先另行备齐依赖 wheel，将安装命令换成 `& $python -I -m pip install --no-index --find-links .\deps $wheel`。运行时的原理图生成无需联网。实测环境为 Windows 11、Python 3.12.14、中文 Proteus 8.9 SP2（`8.9.28501.0`）。跨安装兼容性未经实测。
 
-## 配置和验证
+## 2. 用自己的空白工程和已授权元件库做只读检查
 
-根据本机环境替换以下绝对路径。仅允许专用工程目录和安装目录中的 LIBRARY 子目录。将工程副本及可选逻辑 SDF 放在工作区内。示例的 `PROTEUS_MCP_READ_ONLY=1` 适用于整个服务。两个新工具在任何模式下均为只读。
+已有符合下表的空白件时直接使用。需要新建时，在 Proteus 8.9 SP2 选择原理图模板 `DEFAULT`，不创建 PCB 和固件项目。保留向导原件，在独立空白副本上常规保存一次并关闭。实测两份向导原件的 DSN 与 XML 相差 1 秒，这类输入会被拒绝。不要手改时间字段。
+
+将以下两个示例路径改为实际路径。两项都由宿主明确指定。先验证电阻和电容，再核对全部五种器件。
+
+```powershell
+$blank = "C:\ProteusMCP\inputs\empty.pdsprj"
+$library = "C:\Program Files (x86)\Labcenter Electronics\Proteus 8 Professional\DATA\LIBRARY"
+$inputs = @("--blank-project", $blank, "--library-dir", $library)
+& $python -I -B -X utf8 -m proteus89_mcp.offline_server @inputs --check-controls --models RES CAP
+& $python -I -B -X utf8 -m proteus89_mcp.offline_server @inputs --check-controls
+```
+
+| 请求型号 | 必需文件，每组均需 `.LIB` 和 `.IDX` | 在内存中核对 |
+|---|---|---|
+| RES、CAP | `DEVICE` | RES40、CAP10 各自的单件与双件 |
+| LED-RED | `ACTIVE`、`DEVICE` | D1 与 R1 的完整引脚表 |
+| AT89C51 | `MCS8051` | 无固件的 DIL40，含隐藏电源脚 |
+| NOT | `ACTIVE` | 三个未连线的 NOT |
+
+`ready=true` 和退出码 0 只覆盖 `requested_models` 列出的型号。缺项时返回 1，查看 `devices` 和 `missing_calibrations`。空白件校验失败会停用全部型号。只接受登记过的完整库文件和索引，库名相同仍可能因版本不同被拒绝。工具不搜索其他目录，不写入输入文件或缓存，不启动 Proteus。`--models` 只用于此模式的预检，不改变服务能力。
+
+`template_source=local_library` 时，`controls.blank_sha256` 对应实际空白件。每个器件的 `library_records` 列出库名、目录行号、整个 LIB 和 IDX 以及所用定义的 SHA-256。单件、双件或未接线对照的摘要来自内存重建，无须准备这七个文件。工具核对完整工程、日期、XML 身份和引脚表后才使用。只支持这些登记过的记录。
+
+### 已有对照工程时的兼容入口
+
+如已有整套或部分对照，可用 `--controls-dir` 核对登记原文件的 SHA-256，或用 `--local-controls-dir` 核对本机同源另存件的完整内容。两者都替换上面一整组 `--blank-project` 和 `--library-dir`。每次只选一种来源。保留输入目录与输出工作区的隔离。
+
+下表列出已登记的电路内容，单位为 mm，坐标取器件锚点。所有对照来自同一个空白工程的独立副本，第 0 页，无导线，无额外器件。保留原生标签、属性、符号及完整 CDB 引脚表。相同名称和坐标不足以证明兼容。
+
+| 文件 | 要求 |
+|---|---|
+| `empty.pdsprj` | 8.9 SP2 的空白原理图，默认 254 × 177.8 mm 页，含默认电源脚本 |
+| `res-single.pdsprj`、`res-pair.pdsprj` | 单件为 RES40 的 R1，10k，(5.08, 10.16)，0°。双件保留 R1，新增同规格 R7，(50.80, 25.40) |
+| `cap-single.pdsprj`、`cap-pair.pdsprj` | 单件为 CAP10 的 C1，1nF，(5.08, 10.16)，0°。双件保留 C1，新增同规格 C7，(50.80, 25.40) |
+| `led-res.pdsprj` | D1 为 LED-RED，(0, 0)，270°。R1 为 RES40，10k，(30.48, 0)，0° |
+| `at89c51.pdsprj` | U1 为 AT89C51，DIL40，(-104.14, 45.72)，0°，不载入固件 |
+| `not.pdsprj` | U1、U2、U3 均为 NOT，0°。X 分别为 -45.72、5.08、55.88，Y 均为 45.72 |
+
+```powershell
+& $python -I -B -X utf8 -m proteus89_mcp.offline_server --local-controls-dir .\controls --check-controls
+```
+
+检查只读。全部五种型号可复现时返回 0，有缺项时返回 1。查看 `devices` 和 `missing_calibrations`，可用型号仍可单独预览。空白底图不匹配时所有型号都停用。若自备文件不通过，保留原件和错误，停止使用该型号。不要自行改写二进制记录或改摘要。
+
+本机模式只接受已登记的完整内容指纹。核对 ZIP 成员、DSN 与 XML 关联时间及 UTC+08 创建和保存日期。各对照的创建记录和 XML 身份必须与所用底图一致。原生另存时间与 ZIP 压缩结果可以不同。确认计划绑定所有实际使用文件的原始 SHA-256。该检查不判定授权归属。
+
+## 3. 预览与确认
+
+解压目录内的 `offline-*.json` 是工具的请求参数示例。将 `mcp-config.offline.json` 中的解释器、工作区、空白件和库目录换成本机绝对路径。工作区需要预先存在。启用副本写入时，输出工作区不能是库目录或其子目录。配置示例强制只读。其他来源使用上一节的兼容入口。
+
+1. 调用 `proteus_offline_devices` 查看已核对的型号、角度、引脚和 `copy_enabled`。
+2. 将 `offline-rc.json` 发给 `proteus_place_devices`。也可先仅提交 `devices`，确认放置后以生成的 `job_id` 作为 `source_job_id`，将 `connections` 交给 `proteus_connect_pins`。
+3. 核对 `plan.controls`、`plan.layout`、`plan.project_sha256`、路径和未接输入。`blocked_by=read_only` 时允许查看计划。计划为空、网络不符或出现未知变动时停止。
+4. 准备生成时，宿主在离线服务的 `args` 中增加 `--allow-copies` 并解除该服务的强制只读，重启后检查 `copy_enabled=true`。`PROTEUS_MCP_READ_ONLY=1` 始终优先。在新会话中重新预览并核对计划，再用相同请求附加 `confirm=true`，将 `expected_plan_sha256` 设为本次预览的 `plan_sha256`。每次操作均独立确认。更换来源或输入内容后须重新预览。继续旧任务时使用原来的来源和文件。
+5. 用 `proteus_task_status` 检查 `evidence.state=current` 和 `record_check.state=verified_offline`。重复计划复用原任务。遇到 `.pending`、中止或证据不一致，保留目录并核查回执和日志，不覆盖、不换目录重试。
+
+### 在已接线的 RC 任务上继续
+
+以下示例各自从 `offline-rc.json` 的四器件已接线结果出发。把 `<RC_JOB_ID>` 换成该结果的 `job_id`。示例只作预览。客户端先检查 MCP 的 `isError`，再解析返回文本中的 JSON，确认 `ok=true`。
+
+| 请求文件 | 工具 | 预览应核对的内容 |
+|---|---|---|
+| `offline-rc-edit.json` | `proteus_edit_devices` | R1 旋转至 90°，C1 旋转至 270°。`reroute_attached=true` 允许重排关联导线。检查 `component_changes`、`route_changes` 和 4 个网络的端点 |
+| `offline-rc-taps.json` | `proteus_place_devices` | 在已有导线上接两条分支，检查 `wire_splits`、三通和电源网络 |
+
+RES 和 CAP 可旋转四个正交角度。LED-RED 限 270°，AT89C51 与 NOT 限 0°。第 0 页使用 2.54 mm 网格，最多 12 件、12 线。支持正交路径、三通、已有导线接入、多端点和 VCC/GND。新工程回读成功只说明结构符合预览。
+
+`offline-led-branch.json` 展示 LED 三通。`offline-at89c51.json` 与 `offline-not-chain.json` 仅供结构检查，前者无时钟、无固件，后者无输入源。原生 ERC 分别报 `U1.XTAL1`、`U1.D` 无驱动。`unconnected_inputs` 只列无引线的可见输入脚。五类样图的验收仅覆盖工程结构、保存重开及网络核对，未验证仿真行为。
+
+## 4. 普通服务与回退
+
+普通服务的默认只读配置如下。仅使用离线绘图服务时可跳过此配置。
 
 ```json
 {
   "mcpServers": {
     "proteus89": {
-      "command": "C:\\ProteusMCP\\.venv-1.1.0\\Scripts\\python.exe",
-      "args": [
-        "-I",
-        "-B",
-        "-X",
-        "utf8",
-        "-m",
-        "proteus89_mcp"
-      ],
+      "command": "C:\\ProteusMCP\\.venv-offline\\Scripts\\python.exe",
+      "args": ["-I", "-B", "-X", "utf8", "-m", "proteus89_mcp"],
       "env": {
         "PROTEUS_MCP_WORKSPACE": "C:\\ProteusMCP\\projects",
-        "PROTEUS_MCP_READ_ONLY": "1",
-        "PROTEUS_MCP_ALLOWED_ROOTS": "D:\\Proteus 8 Professional\\DATA\\LIBRARY",
-        "PROTEUS_MCP_DEVICE_LIBRARY": "D:\\Proteus 8 Professional\\DATA\\LIBRARY"
+        "PROTEUS_MCP_READ_ONLY": "1"
       }
     }
   }
 }
 ```
 
-重新连接客户端，检查 `proteus_status` 中的版本和只读状态。未设置 `PROTEUS_MCP_DEVICE_LIBRARY` 时保留 35 个工具。设置后共 37 个，只有两个新增查询。变量指定一个允许的现有目录。服务不会自动扩大 `PROTEUS_MCP_ALLOWED_ROOTS`。库目录不可访问、安装版本不匹配或目录中没有器件库时，查询会报错。扫描仅限第一层 LIB、IDX，不递归，不写入索引。
+沿用普通服务时，将 `mcp-config.example.json` 的解释器和工作区换成本机绝对路径。需要查询时，在该入口的 `env` 中把 `PROTEUS_MCP_DEVICE_LIBRARY` 和 `PROTEUS_MCP_ALLOWED_ROOTS` 同时设为获授权的本地库目录。重连后用 `proteus_status` 核对版本和只读状态，并检查 `proteus_search_devices` 与 `proteus_device_info` 已出现。这两项只读查询不授权标定或 GUI 放置。普通服务原有的 `proteus_generate_circuit` 仍需单独准备匹配的固定布局模板。
 
-## 查询接口
-
-发行 ZIP 中的 `device-queries-1.1.json` 保存两个工具的名称、说明、输入定义和只读标记。工具参数使用 JSON 对象。多余字段、空白型号、无效标识或不合规的分页值会被拒绝。客户端先检查 MCP 的 `isError`，再解析文本中的 JSON，确认 `ok=true`。业务错误包含 `ok=false`、`error_type` 和 `error`。
-
-### proteus_search_devices
-
-```json
-{"model":"BC547","library":"BIPOLAR.LIB","package":"TO92/18","offset":0,"limit":20}
-```
-
-- 只需要 `model`，长度 1–64。型号忽略首尾空白和大小写，按全名匹配。可选 `library` 和 `package` 长度各为 1–128。建议用库文件名。
-- `offset` 从 0 开始，默认 0。每页 `limit` 为 1–50 的整数，默认 20。用 `next_offset` 取下一页，值为 `null` 时结束。若 `inventory_sha256` 变化，从第一页重新查。
-- `total` 和 `state` 描述过滤后的全部结果。`single` 为单项，`ambiguous` 为重名，`not_found` 为未命中。即使一页只有一行，也不能自动选择同名结果。旧型号 7SEG 不自动替换为 7SEG-BCD。
-- `matches` 包含库路径、型号、封装、目录行号、索引状态和 `candidate_id`。若 `partial=true`，先按 `library_errors` 检查安装库，清单不完整时禁止确定唯一来源。
-
-### proteus_device_info
-
-提供 `model`，再从下列两种来源中选一种。
-
-| 来源 | 参数 | 主要返回值 |
-|---|---|---|
-| 当前库候选 | `candidate_id`，直接复制上一步返回的 64 位小写十六进制标识 | `candidate`、`definition_sha256`、`variants`、`symbol_pins`。候选过期或库清单不完整时重新检索 |
-| 工程内嵌定义 | `project_path`，可另附 `sdf_path`。相对路径从工作区解析 | `count`、`match`、`project_sha256`、`sdf_sha256`、`evidence_id`，以及可解析的封装和定义摘要 |
-
-工程查询示例适用于包含 BC547 的工程副本。没有匹配网表时省略 `sdf_path`。
-
-```json
-{"model":"BC547","project_path":"Circuit.pdsprj","sdf_path":"native.SDF"}
-```
-
-详情中的 `capabilities` 与 `limitations` 描述读取证据。符号引脚不能证明隐藏电源和多单元映射完整。仅在返回 `sdf_endpoints` 时，才表示已核对该型号的端点。项目查询即使有结果，也要检查匹配状态和封装冲突。两个工具均返回 `write_enabled=false`，不启动桌面，不提供自动标定、放置、接线或仿真授权。
-
-## 禁用查询与版本回退
-
-只需关闭查询时，移除 `PROTEUS_MCP_DEVICE_LIBRARY` 及不再需要的库目录权限，重新连接并检查 35 个工具。回退到 1.0.0 时，先关闭自有桌面会话并断开 1.1.0 服务，恢复原 1.0.0 的 Python 路径和环境变量，再核对握手与 `proteus_status` 均为 `1.0.0`。无需删除工程、缓存或旧环境。DSH 插件独立维护。
-
-## 桌面操作和诊断
-
-连接后先运行 `proteus_doctor` 和 `proteus_status`，核对版本、允许目录和可选标定状态。只做查询时保留只读配置。需要使用原有桌面工具时，先移除无需使用的库目录权限，保留独立的工程副本，再取消只读设置并重启服务。用 `expected_job_id` 绑定上一步任务，预览后核对摘要再确认，结束时调用 `proteus_close`。切换版本不会回滚工程文件。
-
-## 受限单步验证
-
-`proteus_step` 只验证暂停状态栏显示的推进量。可用步长为 100 µs 和 1 ms。每次确认均新建工程副本，从首次暂停读数开始计算 1 至 3 步。不同调用之间不连续。工具保留最大 SPICE 步长，不提供 10 µs 或 1 µs 档位。
-
-首次在只读模式下预览。以下示例以已标定的计数器为例，文件需在工作区内。
-
-```json
-{"project_path":"Counter.pdsprj","duration_us":100,"steps":3}
-```
-
-核对预览并关闭现有 Proteus 会话。允许写入并重启服务后，使用相同参数，增加 `"confirm":true` 和 `"expected_plan_sha256":"<预览返回的 plan_sha256>"`。工具会启动 Proteus，逐步核对暂停复读，停止仿真、恢复动画设置并关闭副本。出现偏差后不自动重试。失败时先查看 `details`、`report.json` 和窗口状态。
-
-成功时核对 `verified`、`restored`、`closed` 和 `deltas_ns`，并用 `job_id` 查询 `proteus_task_status`。纳秒是时间换算单位，不能据此推断求解器精度。请将工程和证据目录都放在工作区内。
-
-仅支持以下 SHA-256 对应的内容。AT89C51 要求同目录的配套固件。安装包不附带这些样本。其他工程仍可使用原有仿真控制。
-
-| 文件 | SHA-256 |
-|---|---|
-| 555 | `331a5a2f696b917af0aeb3fb5e6a1772acd71f340a85636924bc80bb5240f79b` |
-| Counter | `982d1dedf2ef6e57d72c0351bd852fba99e9f62b00a7a6b1cceafa469f77a995` |
-| AT89C51 · 12 MHz | `dbeccaf435fd55304bba122d814f4f55fe03f64dc2bd600e53708389d63c47bd` |
-| P2.hex | `51f5e02d9dd42a5ef55e3c2806aabf4241b8d4701831e8f499b64f73427311f0` |
-
-## 支持范围
-
-- 实机基线为 Windows 11、Python 3.12、Proteus 8.9 SP2 `8.9.28501.0`、中文单屏 125%。100%、150% 和英文界面仍属待验环境。图表菜单 83、86 有中英文一致性检查，英文仅通过离线识别测试。
-- 可检查工程、读取 SDF 和 Intel HEX，控制已有工程，操作受支持的原生图表，管理任务、证据和回滚。原生界面操作要求同一用户会话、已解锁桌面和受支持的工程。未知弹窗需人工确认。
-- 建图、布针及部分历史复验依赖本机标定数据。wheel 不含商业工程、样本、模型、固件或历史实测档案。有匹配资料时，将 `PROTEUS89_CALIBRATION_ROOT` 设为包含 `roadmap-0.3.0-gate` 等目录的本机数据根。它必须位于工作区内或列入 `PROTEUS_MCP_ALLOWED_ROOTS`（多个绝对路径用分号分隔）。不要将无关目录加入允许根。重启服务后用 `doctor` 核对基础模板，具体计划还会检查各自的输入文件。
-- 51 流水灯、RC 和计数器适用已标定布局。原生波形验证依赖对应图表、探针和固件。历史数据回放与新采集分开记录。
-- 本次范围不含 VSM 实时探针、通用精确步进、任意布局编辑、完整英文桌面支持或 DSH 插件包。仿真时间以可识别的状态栏或图表时间列为准。
+先保留任务目录、工程和回执，检查未决任务并停止独立服务。重新选择原有 1.1.0 环境的 `proteus89_mcp` 入口。若在临时环境原地验证回退，使用已核对的 1.1.0 wheel 重新安装后执行 `pip check` 并核对版本。1.1.0 的默认服务提供 35 个工具，显式指定本机元件库后有 37 个。它不包含离线服务入口，回退无需删除任何工程。

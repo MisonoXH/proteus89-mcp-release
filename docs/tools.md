@@ -2,9 +2,25 @@
 
 [返回项目首页](../README.md) · [安装指南](../RELEASE.md) · [兼容性](compatibility.md)
 
-Python 1.1.0 默认提供 35 个 MCP 工具。配置本地元件库后可用 37 个。桌面操作请使用工程副本。
+Python 1.2.0 提供两个独立的 stdio 服务。普通服务默认提供 35 个 MCP 工具，配置本地元件库后可用 37 个。桌面操作请使用工程副本。
 
-## 1.1.0 的可选查询
+## 离线生成原理图
+
+使用 `python -m proteus89_mcp.offline_server` 和[离线配置](../examples/mcp-config.offline.json)。先按[安装指南](../RELEASE.md)检查空白工程与授权库。五个工具的参数和权限以[接口文件](offline-tools-1.2.json)为准。
+
+| 工具 | 用法 |
+|---|---|
+| `proteus_offline_devices` | 查看通过核验的型号、引脚、允许角度和副本写入权限 |
+| `proteus_place_devices` | 以 `devices` 创建或扩展离线图，可同时提交 `connections`。见 [RC](../examples/offline-rc.json) 和[双分支](../examples/offline-rc-taps.json) |
+| `proteus_connect_pins` | 提交 `source_job_id` 和 `connections` 继续接线。可用点对点、三通、已有导线接入、多端点或电源端子 |
+| `proteus_edit_devices` | 按位号改值、移动或旋转。已连线的元件需要明确允许重排关联走线，见[旋转示例](../examples/offline-rc-edit.json) |
+| `proteus_task_status` | 以 `job_id` 查看离线回读、回执和工程是否仍有效 |
+
+离线工具不启动 Proteus。三个绘图操作先预览，生成副本时须在专用工作区启用 `--allow-copies`、解除强制只读，并提交与当前预览匹配的确认和摘要。遇到未决结果或来源变化时，先核对任务记录。不要用新目录或不同请求绕过未决状态。
+
+以下章节介绍普通服务。两种服务的工作区和权限分别配置。
+
+## 普通服务的可选查询
 
 [配置本地库](../RELEASE.md)后增加以下两个工具。默认 35 个工具的名称和输入定义保持不变。对应的[接口定义文件](device-queries-1.1.json)随发行 ZIP 提供。
 

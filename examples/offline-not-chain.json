@@ -1,0 +1,11 @@
+{
+  "devices": [
+    {"reference": "U1", "model": "NOT", "x_mm": -45.72, "y_mm": 45.72},
+    {"reference": "U2", "model": "NOT", "x_mm": 5.08, "y_mm": 45.72},
+    {"reference": "U3", "model": "NOT", "x_mm": 55.88, "y_mm": 45.72}
+  ],
+  "connections": [
+    {"source": "U1.Q", "target": "U2.D"},
+    {"source": "U2.Q", "target": "U3.D"}
+  ]
+}

@@ -6,12 +6,14 @@ import time
 from pathlib import Path
 
 import win32api
+import win32con
 from PIL import Image, ImageChops
 
 from . import winapi
 from .picker import (
     canvas_state,
     moving_preview,
+    package_matches,
     palette_selected,
     picker_row,
     require,
@@ -59,13 +61,13 @@ def _access_probe(path):
         return exc.winerror or -1
 
 
-def library_order_access():
+def library_order_access(device="BIPOLAR"):
     """Inspect the 32-bit ISIS view without creating keys or setting values."""
     import winreg
 
     root = r"Software\Labcenter Electronics\Proteus 8 Professional\ISIS"
     results = {}
-    for kind, expected in (("Symbol", "SYSTEM"), ("Device", "BIPOLAR")):
+    for kind, expected in (("Symbol", "SYSTEM"), ("Device", device)):
         path = root + "\\" + kind + r" Library\Order"
         row = {"listed": False}
         for field, mask in (
@@ -103,7 +105,7 @@ def startup_check(plan):
     }
     access["symbol_order"] = _access_probe(None)
     directory = _access_probe(library.parent)
-    order = library_order_access()
+    order = library_order_access(library.stem.upper())
     blocked = all(code == 5 for code in access.values())
     return {
         "ready": not blocked
@@ -165,12 +167,89 @@ def _open(con, project):
         "unverified copy or modal on open",
     )
     con._require_unblocked_main()
+    # Same Chinese Debug menu marker as STEP. A blank design may disable it.
+    begin = winapi.find_menu_command(result["hwnd"], 563)
+    require(
+        len(begin) == 1 and begin[0].label == "开始仿真",
+        "expected the validated Chinese Proteus menu",
+    )
     return result["pid"]
 
 
 def _close(con):
     status = con.close()
     require(status["closed"] and not status["forced"], "copy did not close normally")
+
+
+def _picker_results(con, folder, dialog, before, model, library):
+    """Wait only for the unchanged pre-search grid. Never repeat input."""
+    require(before.size == (1343, 816), "unsupported picker geometry")
+    grid = (285, 73, 1020, 794)
+    initial = before.crop(grid)
+    deadline = time.monotonic() + 4.0
+    for attempt in range(9):
+        time.sleep(0.8 if attempt == 0 else 0.25)
+        token, image = _frame(con, folder, "results", dialog)
+        require(image.size == before.size, "unsupported picker geometry")
+        if ImageChops.difference(initial, image.crop(grid)).getbbox():
+            return token, picker_row(image, model, library)
+        require(
+            attempt < 8 and time.monotonic() < deadline,
+            "picker results did not refresh",
+        )
+        # Each snapshot needs a distinct name. Replay uses the final results.png.
+        (folder / "results.png").rename(folder / f"waiting-{attempt + 1}.png")
+
+
+def _picker_notch(con, token, dialog, *, grid=False):
+    """One detent over the verified picker results or the PCB combo."""
+    point = (800, 421) if grid else (1311, 748)
+    con.hover(token, *point, settle_ms=100)
+    xy = dialog.rect.left + point[0], dialog.rect.top + point[1]
+    require(
+        _dialog(dialog)
+        and winapi.foreground_root() == dialog.hwnd
+        and winapi.point_root_window(*xy) == dialog.hwnd
+        and winapi._cursor_point() == xy,
+        "picker control lost focus",
+    )
+    win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, -120, 0)
+    time.sleep(0.25)
+
+
+def _inset_row(con, folder, dialog, token, match, model, library):
+    # The late status bar hides the last two rows. Reacquire the exact
+    # pair after one scroll, then freeze that position through confirmation.
+    if model not in ("RES", "CAP") or match["point"][1] < 729:
+        return token, match
+    (folder / "results.png").rename(folder / "edge.png")
+    _picker_notch(con, token, dialog, grid=True)
+    token, image = _frame(con, folder, "results", dialog)
+    current = picker_row(image, model, library)
+    require(
+        current["point"][1] < 729
+        and current["point"][0] == match["point"][0]
+        and current["selected"] == match["selected"],
+        "picker row did not move safely into view",
+    )
+    return token, current
+
+
+def _select_package(con, folder, dialog, token, image, plan, point):
+    steps = plan.get("package_preview_steps", [])
+    if len(steps) <= 1 or package_matches(image, plan["package"]):
+        return token, image
+    require(
+        plan["model"] == "RES" and steps[-1] == plan["package"] == "RES40",
+        "unsupported package navigation",
+    )
+    for i, current in enumerate(steps[:-1]):
+        row = verify_selection(image, "RES", "DEVICE", current)
+        require(row["point"] == point, "picker shifted during package selection")
+        (folder / "selected.png").rename(folder / f"package-{i}.png")
+        _picker_notch(con, token, dialog)
+        token, image = _frame(con, folder, "selected", dialog)
+    return token, image
 
 
 def _pick(con, folder, plan):
@@ -191,15 +270,15 @@ def _pick(con, folder, plan):
         rect.top - dialog.rect.top + rect.height // 2,
         dwell_ms=120,
     )
-    token, _ = _frame(con, folder, "keyword", dialog)
+    token, before = _frame(con, folder, "keyword", dialog)
     con.type_text(token, model)
-    time.sleep(0.8)
-    token, im = _frame(con, folder, "results", dialog)
-    match = picker_row(im, model, library)
+    token, match = _picker_results(con, folder, dialog, before, model, library)
+    token, match = _inset_row(con, folder, dialog, token, match, model, library)
     if not match["selected"]:
         con.click(token, *match["point"], dwell_ms=120)
     time.sleep(0.35)
     token, im = _frame(con, folder, "selected", dialog)
+    token, im = _select_package(con, folder, dialog, token, im, plan, match["point"])
     selected = verify_selection(im, model, library, plan["package"])
     require(
         match["point"] == selected["point"] and _dialog(dialog),
@@ -285,6 +364,43 @@ def _place(con, folder, plan, stage, *, locate=None):
     return {"start": start, "end": end, "first": first, "second": second}
 
 
+def _passive_scanline(model, first, reopened):
+    """Account for a single measured duplicate row at 125%, never rescale."""
+    if model == "RES":
+        shorter, taller = first, reopened
+        size, dy, index = (56, 10), 0, 4
+    elif model == "CAP":
+        shorter, taller = reopened, first
+        size, dy, index = (45, 22), -1, 14
+    else:
+        return False
+    if first.size != reopened.size:
+        return False
+    box = shorter.getbbox()
+    if not box:
+        return False
+    x, y, right, bottom = box
+    if (right - x, bottom - y) != size or taller.getbbox() != (
+        x,
+        y + dy,
+        right,
+        bottom + dy + 1,
+    ):
+        return False
+    a = shorter.crop(box).tobytes()
+    b = taller.crop(taller.getbbox()).tobytes()
+    # RES gains a row above the leads, CAP loses one below. All pixels
+    # outside the duplicate four-pixel row must agree, including both leads.
+    width = right - x
+    end = index * width
+    wall = a[end - width : end]
+    return (
+        wall.count(255) == 4
+        and wall == a[end - 2 * width : end - width]
+        and b == a[:end] + wall + a[end:]
+    )
+
+
 def _check_reopen(folder, model, end):
     """Compare the symbol itself, ignoring grid lines and the hover highlight."""
     x, y = end
@@ -306,7 +422,11 @@ def _check_reopen(folder, model, end):
     a, b = masks
     total = max(m.histogram()[255] for m in masks)
     require(
-        total >= 100 and ImageChops.darker(a, b).histogram()[255] >= total * 0.8,
+        total >= 100
+        and (
+            ImageChops.darker(a, b).histogram()[255] >= total * 0.8
+            or _passive_scanline(model, a, b)
+        ),
         "reopened symbol does not match placement",
     )
 
@@ -321,6 +441,17 @@ def replay_capture(folder, plan, native):
     model = plan["model"]
     library = Path(plan["library"]).stem
     selected = verify_selection(frame("selected"), model, library, plan["package"])
+    if list(folder.glob("package-*.png")):
+        steps = plan["package_preview_steps"][:-1]
+        require(
+            len(list(folder.glob("package-*.png"))) == len(steps)
+            and all(
+                verify_selection(frame(f"package-{i}"), model, library, label)["point"]
+                == selected["point"]
+                for i, label in enumerate(steps)
+            ),
+            "package navigation evidence changed",
+        )
     require(
         selected["point"] == picker_row(frame("results"), model, library)["point"]
         and list(selected["point"]) == native["selected"]["point"]
@@ -382,7 +513,10 @@ def calibrate(con, folder, plan, stage):
     )
     _close(con)
     require(saved == sha256_file(project), "project changed on reopen")
-    _check_reopen(folder, plan["model"], preview["end"])
+    # For passives, _publish replays the frames after capture.json and the
+    # complete snapshot are durable, so an offline mismatch is reviewable.
+    if plan["model"] == "BC547":
+        _check_reopen(folder, plan["model"], preview["end"])
     return {
         "selected": selected,
         "preview": preview,

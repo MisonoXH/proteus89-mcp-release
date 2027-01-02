@@ -77,7 +77,7 @@ def _ink(image, background, light):
 
 
 def _reference_tones(rendered, cell, background, light):
-    """Match the two measured GDI coverage ramps without changing the screenshot."""
+    """Match measured GDI coverage ramps without changing the screenshot."""
     if not light and background == (240, 240, 240):
         linear = (0, 40, 80, 120, 160, 200, 240)
         archived = (0, 54, 96, 135, 171, 206, 240)
@@ -96,12 +96,23 @@ def _reference_tones(rendered, cell, background, light):
         colors = image.getchannel(channel).getcolors(7)
         return tuple(sorted(value for _, value in colors)) if colors else ()
 
-    if any(ramp(cell, channel) != archived for channel in channels):
-        return rendered
-    if any(ramp(rendered, channel) != linear for channel in channels):
+    # Either host may have made the capture. Require the complete, same
+    # pair on every relevant channel before remapping the reference only.
+    pairs = {(ramp(rendered, c), ramp(cell, c)) for c in channels}
+    if light and background == (0, 120, 212):
+        # The focused DEVICE rows in the RES and CAP captures use 143
+        # in the red channel. Other backgrounds still require the old ramp.
+        focused = (0, 58, 102, 143, 182, 219, 255)
+        if pairs == {(linear, focused)} or pairs == {(focused, linear)}:
+            archived = focused
+    if pairs == {(linear, archived)}:
+        source_ramp, target_ramp = linear, archived
+    elif pairs == {(archived, linear)}:
+        source_ramp, target_ramp = archived, linear
+    else:
         return rendered
     levels = list(range(256))
-    for source, target in zip(linear, archived, strict=True):
+    for source, target in zip(source_ramp, target_ramp, strict=True):
         levels[source] = target
     unchanged = list(range(256))
     return rendered.point(levels + unchanged * 2 if light else levels * 3)
@@ -125,8 +136,22 @@ def _matches(cell, text, face, height):
     return diff.histogram()[255] <= expected.histogram()[255] * 0.09
 
 
+def _model_cell(image, y, split):
+    cell = image.crop((287, y + 2, split - 1, y + 20))
+    # Qt's keyboard focus rectangle inverts alternate pixels at x=287.
+    # Only remove that single border when both adjacent columns are blue.
+    bg = (0, 120, 212)
+    if all(
+        image.getpixel((286, y + 2 + i)) == image.getpixel((288, y + 2 + i)) == bg
+        and cell.getpixel((0, i)) == ((255, 135, 43) if i % 2 else bg)
+        for i in range(18)
+    ):
+        return cell.crop((1, 0, cell.width, cell.height))
+    return cell
+
+
 def picker_row(image, model, library):
-    """Find a unique full model + library on a verified, unscrolled results grid."""
+    """Find a unique full model + library on the measured visible results grid."""
     require(image.size == (1343, 816), "unsupported picker geometry")
     dividers = [
         x
@@ -140,7 +165,7 @@ def picker_row(image, model, library):
     )
     matches = []
     for y in range(103, 751, 22):
-        name = image.crop((287, y + 2, split - 1, y + 20))
+        name = _model_cell(image, y, split)
         if not _matches(name, model, "Microsoft YaHei", 15):
             continue
         lib = image.crop((split + 1, y + 2, right - 1, y + 20))
@@ -160,11 +185,33 @@ def picker_row(image, model, library):
     }
 
 
+def package_matches(image, package):
+    return _matches(image.crop((1030, 739, 1295, 758)), package, "SimSun", 15)
+
+
 def verify_selection(image, model, library, package):
     row = picker_row(image, model, library)
     require(row["selected"], "exact picker row not highlighted")
+    if model in ("RES", "CAP"):
+        # The two libraries share a default package. Its preview alone cannot
+        # distinguish a hovered DEVICE row from a selected DEVIEEE row.
+        split = row["point"][0] + 10
+        for y in range(103, 751, 22):
+            if y + 10 == row["point"][1]:
+                continue
+            color = image.getpixel((split - 5, y + 10))
+            if color == (240, 240, 240) or color[2] - color[0] > 80:
+                require(
+                    not _matches(
+                        _model_cell(image, y, split),
+                        model,
+                        "Microsoft YaHei",
+                        15,
+                    ),
+                    "another same-name row highlighted",
+                )
     require(
-        _matches(image.crop((1030, 739, 1295, 758)), package, "SimSun", 15),
+        package_matches(image, package),
         "package preview mismatch",
     )
     return row
